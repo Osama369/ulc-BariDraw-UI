@@ -364,6 +364,16 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
       }
     };
 
+  // Direct entry (Enter / + Add) takes at most 4 characters (NNNN, or patterns
+  // like +NNN, ++NN). Longer numbers (up to 8) only work through the scheme
+  // buttons, which read the same Bundle box, so the box itself is not limited.
+  const DIRECT_ENTRY_MAX = 4;
+  const isTooLongForDirectEntry = (value) => {
+    if (String(value || '').replace(/\s+/g, '').length <= DIRECT_ENTRY_MAX) return false;
+    toast.error(`Direct entry allows up to ${DIRECT_ENTRY_MAX} digits. Use a scheme button for longer numbers.`);
+    return true;
+  };
+
   const handleNoKeyDown = (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
@@ -371,6 +381,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
         // toast.warning("Please enter NO before moving to the next input.");
         return;
       }
+      if (isTooLongForDirectEntry(no)) return; // stay on Bundle; number kept for scheme buttons
       if (autoMode) {
         handleSingleEntrySubmit(); // Auto Mode: Save immediately
 
@@ -1523,6 +1534,10 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
     }
     if (!no || !f || !s) {
       toast("Please fill all fields.");
+      return;
+    }
+    if (isTooLongForDirectEntry(no)) {
+      noInputRef.current?.focus();
       return;
     }
 

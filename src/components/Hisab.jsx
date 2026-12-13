@@ -327,15 +327,23 @@ const Hisab = () => {
         }
     };
 
-    const downloadZip = async (archive) => {
+    // New emails download a plain DBF file; older emails were stored as a ZIP.
+    const fileKind = (archive) => (/\.zip$/i.test(String(archive?.fileName || '')) ? 'ZIP' : 'DBF');
+
+    const downloadFile = async (archive) => {
+        const isZip = fileKind(archive) === 'ZIP';
         try {
             const res = await axios.get(`/api/v1/archives/${archive._id}/download`, {
                 headers: { Authorization: `Bearer ${token}` },
                 responseType: 'blob',
             });
-            saveBlob(res.data, filenameFrom(res.headers, archive.fileName || `${archive._id}.zip`), 'application/zip');
+            saveBlob(
+                res.data,
+                filenameFrom(res.headers, archive.fileName || `${archive._id}.${isZip ? 'zip' : 'DBF'}`),
+                isZip ? 'application/zip' : 'application/octet-stream',
+            );
         } catch (err) {
-            let message = 'Could not download the ZIP.';
+            let message = `Could not download the ${fileKind(archive)} file.`;
             try { message = JSON.parse(await err?.response?.data?.text())?.error || message; } catch { /* not JSON */ }
             toast.error(message);
         }
@@ -368,9 +376,12 @@ const Hisab = () => {
             const res = await axios.post('/api/v1/archives', payload, { headers: { Authorization: `Bearer ${token}` } });
             setModal(null);
             const archive = res.data?.archive;
-            const invoiceNo = res.data?.invoice?.invoiceNo;
+            const invoice = res.data?.invoice;
+            const invoiceNo = invoice?.invoiceNo;
             toast.success(`Email created${invoiceNo ? ` · Invoice #${invoiceNo}` : ''}`);
-            if (archive?._id) await downloadZip(archive);
+            // DBF and invoice PDF download as two separate files (no ZIP).
+            if (archive?._id) await downloadFile(archive);
+            if (invoice?._id) await downloadInvoice(invoice._id, invoiceNo);
             await runAnalyze();
             setDemandSaved(true);
         } catch (err) {
@@ -611,7 +622,7 @@ const Hisab = () => {
                                     </button>
                                 </Step>
                                 <Step n={3} title="Create email" state={step3}>
-                                    <p className="mb-2 text-[12.5px] text-gray-400">Makes the DBF file and invoice for the party, then downloads it.</p>
+                                    <p className="mb-2 text-[12.5px] text-gray-400">Makes the DBF file and invoice for the party, then downloads both.</p>
                                     <button
                                         type="button"
                                         disabled={!canEmail || working}
@@ -653,7 +664,7 @@ const Hisab = () => {
                                                     {a.fileName} · {plural(a.recordCount ?? (a.overlimitRecords || []).length, 'number')} · {new Date(a.createdAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
                                                 </div>
                                                 <div className="flex gap-1.5">
-                                                    <button type="button" onClick={() => downloadZip(a)} className="inline-flex items-center gap-1 rounded-md border border-gray-600 bg-gray-700 px-2.5 py-1 text-xs font-semibold hover:bg-gray-600"><FiDownload aria-hidden="true" />ZIP</button>
+                                                    <button type="button" onClick={() => downloadFile(a)} className="inline-flex items-center gap-1 rounded-md border border-gray-600 bg-gray-700 px-2.5 py-1 text-xs font-semibold hover:bg-gray-600"><FiDownload aria-hidden="true" />{fileKind(a)}</button>
                                                     <button type="button" onClick={() => downloadInvoice(a.invoiceId, a.invoiceNo)} disabled={!a.invoiceId} className="inline-flex items-center gap-1 rounded-md border border-gray-600 bg-gray-700 px-2.5 py-1 text-xs font-semibold hover:bg-gray-600 disabled:opacity-45"><FiFileText aria-hidden="true" />Invoice PDF</button>
                                                 </div>
                                             </li>

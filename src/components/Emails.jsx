@@ -154,8 +154,9 @@ const Emails = () => {
         responseType: 'blob',
       });
 
-      const blob = new Blob([res.data], { type: res.headers['content-type'] || 'application/zip' });
-      let filename = `${archive._id}.zip`;
+      const isZip = /\.zip$/i.test(String(archive.fileName || ''));
+      const blob = new Blob([res.data], { type: res.headers['content-type'] || (isZip ? 'application/zip' : 'application/octet-stream') });
+      let filename = archive.fileName || `${archive._id}.${isZip ? 'zip' : 'DBF'}`;
       const disposition = res.headers['content-disposition'] || res.headers['Content-Disposition'];
       if (disposition) {
         const match = disposition.match(/filename\*?=([^;]+)/);
@@ -202,7 +203,7 @@ const Emails = () => {
         ['Numbers', archive.recordCount || 0],
         ['Total', total.toLocaleString('en-PK')],
       ],
-      warn: 'The ZIP and invoice are removed. These overlimit amounts unlock and will show again in Purchase Department on the next Analyze.',
+      warn: 'The DBF file and invoice are removed. These overlimit amounts unlock and will show again in Purchase Department on the next Analyze.',
       okLabel: 'Delete email',
       onConfirm: () => deleteArchiveNow(archive._id),
     });
