@@ -327,8 +327,8 @@ const Hisab = () => {
         }
     };
 
-    // New emails download a plain DBF file; older emails were stored as a ZIP.
-    const fileKind = (archive) => (/\.zip$/i.test(String(archive?.fileName || '')) ? 'ZIP' : 'DBF');
+    // Emails are a ZIP holding the DBF; a few made in Dec 2026 are a plain DBF.
+    const fileKind = (archive) => (/\.dbf$/i.test(String(archive?.fileName || '')) ? 'DBF' : 'ZIP');
 
     const downloadFile = async (archive) => {
         const isZip = fileKind(archive) === 'ZIP';
@@ -379,7 +379,7 @@ const Hisab = () => {
             const invoice = res.data?.invoice;
             const invoiceNo = invoice?.invoiceNo;
             toast.success(`Email created${invoiceNo ? ` · Invoice #${invoiceNo}` : ''}`);
-            // DBF and invoice PDF download as two separate files (no ZIP).
+            // The ZIP holds only the DBF; the invoice PDF downloads separately.
             if (archive?._id) await downloadFile(archive);
             if (invoice?._id) await downloadInvoice(invoice._id, invoiceNo);
             await runAnalyze();
@@ -622,7 +622,7 @@ const Hisab = () => {
                                     </button>
                                 </Step>
                                 <Step n={3} title="Create email" state={step3}>
-                                    <p className="mb-2 text-[12.5px] text-gray-400">Makes the DBF file and invoice for the party, then downloads both.</p>
+                                    <p className="mb-2 text-[12.5px] text-gray-400">Makes the ZIP (DBF inside) and a separate invoice PDF for the party, then downloads both.</p>
                                     <button
                                         type="button"
                                         disabled={!canEmail || working}
