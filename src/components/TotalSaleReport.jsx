@@ -6,16 +6,19 @@ import toast from 'react-hot-toast';
 import 'jspdf-autotable';
 import { isDrawVisibleForHistory, formatDrawOptionLabel } from '../utils/drawVisibility';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
+import ChipGroup from './mobile/ChipGroup';
 
-const TotalSaleReport = () => {
+const TotalSaleReport = ({ phone = null }) => {
   const userData = useSelector((s) => s.user);
   const role = userData?.user?.role;
   const currentUserId = userData?.user?._id;
-  const { draws } = useDrawsAutoSync({
+  const { draws: ownDraws } = useDrawsAutoSync({
     tokenCandidates: [userData?.token, localStorage.getItem('token'), localStorage.getItem('adminToken')],
     filterFn: isDrawVisibleForHistory,
     pollMs: 30000,
+    enabled: !phone,
   });
+  const draws = phone ? phone.draws : ownDraws; // phone: list and draw come from the shared header
   const [selectedDraw, setSelectedDraw] = useState(null);
   const [drawDate, setDrawDate] = useState(new Date().toISOString().split('T')[0]);
   const [drawTime, setDrawTime] = useState('11 AM');
@@ -36,6 +39,8 @@ const TotalSaleReport = () => {
       setSelectedDraw(latest);
     }
   }, [draws, selectedDraw]);
+
+  useEffect(() => { if (phone) setSelectedDraw(phone.draw); }, [phone?.draw]);
 
   const fetchCombinedVoucherData = async (cat) => {
     try {
@@ -281,6 +286,25 @@ const TotalSaleReport = () => {
     if (drawDate) { const d = new Date(drawDate); d.setHours(23,59,59,999); return Date.now() > d.getTime(); }
     return false;
   };
+
+  if (phone) {
+    const run = (print) => {
+      if (!selectedDraw) { toast.error('Select a draw first.'); phone.pickDraw(); return; }
+      if (print && !isSelectedDrawClosed()) { toast.error('Draw is not close yet'); return; }
+      generateCombinedVoucherPDF(ledger, print);
+    };
+    return (
+      <div className="flex flex-col gap-5 px-4 py-5">
+        <h2 className="text-[22px] font-bold">Total sale report</h2>
+        <ChipGroup label="Prize type" value={prizeType} onChange={setPrizeType} options={['All', 'Hinsa', 'Akra', 'Tandola', 'Pangora'].map((p) => [p, p])} />
+        <ChipGroup label="Combined report" value={ledger} onChange={setLedger} options={[['general', 'General'], ['demand', 'Demand'], ['overlimit', 'Overlimit']]} />
+        <div className="flex gap-2.5">
+          <button type="button" onClick={() => run(false)} className="min-h-[52px] flex-1 rounded-lg bg-green-700 text-base font-bold">Download PDF</button>
+          <button type="button" onClick={() => run(true)} className="min-h-[52px] rounded-lg border border-gray-600 bg-gray-800 px-6 text-base font-semibold">Print</button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

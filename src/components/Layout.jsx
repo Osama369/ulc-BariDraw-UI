@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useDispatch, useSelector } from 'react-redux';
 // import axios from "axios";
 // import jsPDF from "jspdf";
 // import { useSelector, useDispatch } from "react-redux";
@@ -34,6 +35,12 @@ import TotalSaleReport from './TotalSaleReport';
 import Emails from './Emails';
 import SearchBundle from './SearchBundle';
 import WelcomePopup from './WelcomePopup';
+import MobileHeader from './mobile/MobileHeader';
+import MobileTabs from './mobile/MobileTabs';
+import { useIsPhone, isPhoneNow } from '../hooks/useIsPhone';
+import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
+import { isDrawVisibleForHistory, isDrawVisibleForSell } from '../utils/drawVisibility';
+import { setUser } from '../redux/features/userSlice';
 const Layout = () => {
   // Hooks to manage states of the variables
   // State for ledger selection, date, and draw time
@@ -77,18 +84,61 @@ const handleLogout = (navigate) => {
 
  
   const [activeTab, setActiveTab] = useState("Sell Department");
-  const [sidebarVisible, setSidebarVisible] = useState(true);
+  const isPhone = useIsPhone();
+  const [sidebarVisible, setSidebarVisible] = useState(() => !isPhoneNow());
+  useEffect(() => { setSidebarVisible(!isPhone); }, [isPhone]);
+
+  const openTab = (tab) => {
+    setActiveTab(tab);
+    if (isPhone) setSidebarVisible(false);
+  };
+
+  // Clients on a phone get the phone screens: header with the draw, bottom tabs, number pad.
+  // Distributors keep their screens; on a phone the menu slides over them.
+  const dispatch = useDispatch();
+  const user = useSelector((state) => state.user?.user);
+  const phoneClient = isPhone && !['distributor', 'admin'].includes(user?.role);
+  const { draws: phoneDraws } = useDrawsAutoSync({
+    tokenCandidates: [localStorage.getItem('token')],
+    filterFn: isDrawVisibleForHistory,
+    enabled: phoneClient,
+  });
+  const [phoneDrawId, setPhoneDrawId] = useState(null);
+  const [drawSheetOpen, setDrawSheetOpen] = useState(false);
+  const phoneDraw = phoneDraws.find((d) => d._id === phoneDrawId) || null;
+
+  // With a single open draw there is nothing to choose.
+  useEffect(() => {
+    if (!phoneClient || phoneDrawId) return;
+    const open = phoneDraws.filter(isDrawVisibleForSell);
+    if (open.length === 1) setPhoneDrawId(open[0]._id);
+  }, [phoneClient, phoneDraws, phoneDrawId]);
+
+  const onSellTab = activeTab === "Sell Department";
+  const phone = useMemo(() => (phoneClient ? {
+    draws: phoneDraws,
+    draw: phoneDraw,
+    active: onSellTab,
+    pickDraw: () => setDrawSheetOpen(true),
+  } : null), [phoneClient, phoneDraws, phoneDraw, onSellTab]);
+
+  const phoneLogout = () => {
+    dispatch(setUser(null));
+    handleLogout(navigate);
+  };
 
 
   return (
-    <div className="flex h-screen min-h-[500px] bg-gray-900 text-gray-100 overflow-hidden">
+    <div className="flex h-full md:min-h-[500px] bg-gray-900 text-gray-100 overflow-hidden">
 
     {/* Welcome window, shown once when the app opens */}
     <WelcomePopup />
 
     {/* Sidebar */}
-    {sidebarVisible && (
-      <div className="w-64 bg-gray-800 flex flex-col p-5 border-r border-gray-700 min-h-0 overflow-hidden">
+    {sidebarVisible && !phoneClient && (
+      <>
+      {isPhone && <div className="fixed inset-0 z-30 bg-black/60" onClick={() => setSidebarVisible(false)} aria-hidden="true" />}
+      <div className={`w-64 bg-gray-800 flex flex-col p-5 border-r border-gray-700 min-h-0 overflow-hidden ${isPhone ? 'fixed inset-y-0 left-0 z-40' : ''}`}>
       <div className="text-2xl font-bold mb-6 flex items-center gap-2 text-purple-400">
         <FaDice className="text-3xl" />
         <span>Dealer Portal</span>
@@ -97,7 +147,7 @@ const handleLogout = (navigate) => {
       {/* Scroll only the menu; keep sidebar height fixed and Logout pinned */}
       <nav className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 sidebar-scroll">
         <button
-          onClick={() => setActiveTab("Sell Department")}
+          onClick={() => openTab("Sell Department")}
           className={`flex items-center px-3 py-2.5 rounded-md gap-2 transition-colors ${
             activeTab === "Sell Department" ? "bg-gray-700" : "hover:bg-gray-700"
           }`}
@@ -107,7 +157,7 @@ const handleLogout = (navigate) => {
         </button>
 
         {/* <button
-          onClick={() => setActiveTab("Purchase Department")}
+          onClick={() => openTab("Purchase Department")}
           className={`flex items-center px-3 py-2.5 rounded-md gap-2 transition-colors ${
             activeTab === "Purchase Department" ? "bg-gray-700" : "hover:bg-gray-700"
           }`}
@@ -119,7 +169,7 @@ const handleLogout = (navigate) => {
         {/* Distributor-only features */}
         <RoleBasedComponent requiredRoles={['distributor', 'admin']}>
           <button
-            onClick={() => setActiveTab("hisab")}
+            onClick={() => openTab("hisab")}
             className={`flex items-center px-3 py-2.5 rounded-md gap-2 transition-colors ${
               activeTab === "hisab" ? "bg-gray-700" : "hover:bg-gray-700"
             }`}
@@ -129,7 +179,7 @@ const handleLogout = (navigate) => {
           </button>
 
           <button
-            onClick={() => setActiveTab("manage-users")}
+            onClick={() => openTab("manage-users")}
             className={`flex items-center px-3 py-2.5 rounded-md gap-2 transition-colors ${
               activeTab === "manage-users" ? "bg-gray-700" : "hover:bg-gray-700"
             }`}
@@ -139,7 +189,7 @@ const handleLogout = (navigate) => {
           </button>
 
           <button
-            onClick={() => setActiveTab("manage-parties")}
+            onClick={() => openTab("manage-parties")}
             className={`flex items-center px-3 py-2.5 rounded-md gap-2 transition-colors ${
               activeTab === "manage-parties" ? "bg-gray-700" : "hover:bg-gray-700"
             }`}
@@ -153,7 +203,7 @@ const handleLogout = (navigate) => {
         {/* Sale Vouchers and Total Sale Report available to normal users as well */}
         <RoleBasedComponent requiredRoles={['user','party','distributor','admin']}>
           <button
-            onClick={() => setActiveTab("reports")}
+            onClick={() => openTab("reports")}
             className={`flex items-center px-3 py-2.5 rounded-md gap-2 transition-colors ${
               activeTab === "reports" ? "bg-gray-700" : "hover:bg-gray-700"
             }`}
@@ -162,7 +212,7 @@ const handleLogout = (navigate) => {
             Sale Vouchers
           </button>
           <button
-            onClick={() => setActiveTab("total-sale-report")}
+            onClick={() => openTab("total-sale-report")}
             className={`flex items-center px-3 py-2.5 rounded-md gap-2 transition-colors ${
               activeTab === "total-sale-report" ? "bg-gray-700" : "hover:bg-gray-700"
             }`}
@@ -172,7 +222,7 @@ const handleLogout = (navigate) => {
           </button>
 
           <button
-            onClick={() => setActiveTab("search-bundle")}
+            onClick={() => openTab("search-bundle")}
             className={`flex items-center px-3 py-2.5 rounded-md gap-2 transition-colors ${
               activeTab === "search-bundle" ? "bg-gray-700" : "hover:bg-gray-700"
             }`}
@@ -185,7 +235,7 @@ const handleLogout = (navigate) => {
         {/* Emails only for distributors */}
         <RoleBasedComponent requiredRoles={['distributor']}>
           <button
-            onClick={() => setActiveTab("emails")}
+            onClick={() => openTab("emails")}
             className={`flex items-center px-3 py-2.5 rounded-md gap-2 transition-colors ${
               activeTab === "emails" ? "bg-gray-700" : "hover:bg-gray-700"
             }`}
@@ -195,7 +245,7 @@ const handleLogout = (navigate) => {
           </button>
 
           <button
-            onClick={() => setActiveTab("import-dbf")}
+            onClick={() => openTab("import-dbf")}
             className={`flex items-center px-3 py-2.5 rounded-md gap-2 transition-colors ${
               activeTab === "import-dbf" ? "bg-gray-700" : "hover:bg-gray-700"
             }`}
@@ -214,15 +264,31 @@ const handleLogout = (navigate) => {
         Logout
       </button>
       </div>
+      </>
     )}
 
     {/* Main Content Area */}
-    <div className="flex-1 bg-gray-900 min-h-0 overflow-hidden flex flex-col">
-      <CompactHeader onToggleSidebar={() => setSidebarVisible(v => !v)} />
+    <div className="flex-1 min-w-0 bg-gray-900 min-h-0 overflow-hidden flex flex-col">
+      {phoneClient ? (
+        <MobileHeader
+          draws={phoneDraws}
+          draw={phoneDraw}
+          onSelectDraw={setPhoneDrawId}
+          drawSheetOpen={drawSheetOpen}
+          setDrawSheetOpen={setDrawSheetOpen}
+          user={user}
+          onLogout={phoneLogout}
+        />
+      ) : (
+        <CompactHeader onToggleSidebar={() => setSidebarVisible(v => !v)} />
+      )}
 
       <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-        {activeTab === "Sell Department" && (
-          <Center onToggleSidebar={() => setSidebarVisible(v => !v)} sidebarVisible={sidebarVisible} />
+        {/* Phones keep it mounted, so a half-typed entry survives a look at another tab. */}
+        {(onSellTab || phoneClient) && (
+          <div className={onSellTab ? "flex-1 min-h-0 flex flex-col" : "hidden"}>
+            <Center onToggleSidebar={() => setSidebarVisible(v => !v)} sidebarVisible={sidebarVisible} phone={phone} />
+          </div>
         )}
         {activeTab === "import-dbf" && (
           <Center
@@ -238,13 +304,15 @@ const handleLogout = (navigate) => {
           <div className="h-full overflow-y-auto"><DistributerUsers /></div>
         )}
         {activeTab === "manage-parties" && <div className="h-full overflow-y-auto"><PartyManager /></div>}
-        {activeTab === "reports" && <div className="h-full overflow-y-auto"><Reports /></div>}
-        {activeTab === "total-sale-report" && <div className="h-full overflow-y-auto"><TotalSaleReport /></div>}
-        {activeTab === "search-bundle" && <div className="h-full overflow-y-auto"><SearchBundle /></div>}
+        {activeTab === "reports" && <div className="h-full overflow-y-auto"><Reports phone={phone} /></div>}
+        {activeTab === "total-sale-report" && <div className="h-full overflow-y-auto"><TotalSaleReport phone={phone} /></div>}
+        {activeTab === "search-bundle" && <div className="h-full overflow-y-auto"><SearchBundle phone={phone} /></div>}
         <RoleBasedComponent requiredRoles={["distributor"]}>
           {activeTab === "emails" && <div className="h-full overflow-y-auto"><Emails /></div>}
         </RoleBasedComponent>
       </div>
+
+      {phoneClient && user && <MobileTabs activeTab={activeTab} onChange={openTab} />}
     </div>
   </div>
   );

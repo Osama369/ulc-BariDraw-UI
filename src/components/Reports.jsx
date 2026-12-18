@@ -6,8 +6,9 @@ import { useSelector } from 'react-redux';
 import toast from 'react-hot-toast';
 import { isDrawVisibleForHistory, formatDrawOptionLabel } from '../utils/drawVisibility';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
+import ChipGroup from './mobile/ChipGroup';
 
-const Reports = () => {
+const Reports = ({ phone = null }) => {
   const userData = useSelector((state) => state.user);
   const token = userData?.token || localStorage.getItem('token');
   const role = userData?.user?.role;
@@ -17,11 +18,13 @@ const Reports = () => {
   const selectedClientName = (clients.find(c => String(c._id) === String(selectedClient))?.username) || userData?.user.username;
   const [drawDate, setDrawDate] = useState(new Date().toISOString().split('T')[0]);
   const [drawTime, setDrawTime] = useState('11 AM');
-  const { draws } = useDrawsAutoSync({
+  const { draws: ownDraws } = useDrawsAutoSync({
     tokenCandidates: [token, localStorage.getItem('token'), localStorage.getItem('adminToken')],
     filterFn: isDrawVisibleForHistory,
     pollMs: 30000,
+    enabled: !phone,
   });
+  const draws = phone ? phone.draws : ownDraws; // phone: list and draw come from the shared header
   const [selectedDraw, setSelectedDraw] = useState(null);
   const [drawRemainingMs, setDrawRemainingMs] = useState(null);
   const [entries, setEntries] = useState([]);
@@ -80,6 +83,12 @@ const Reports = () => {
       setSelectedDraw(latest);
     }
   }, [draws, selectedDraw]);
+
+  useEffect(() => {
+    if (!phone) return;
+    setSelectedDraw(phone.draw);
+    if (phone.draw?.draw_date) setDrawDate(new Date(phone.draw.draw_date).toISOString().split('T')[0]);
+  }, [phone?.draw]);
 
   // Update remaining time until selected draw closes every second
   useEffect(() => {
@@ -1439,8 +1448,12 @@ const Reports = () => {
   // Compute daily bill values and keep in state for UI display
   const [dailyBill, setDailyBill] = useState(null);
 
+  const dailyBillRequestRef = useRef(0);
+
   const computeDailyBill = async () => {
+    const requestId = ++dailyBillRequestRef.current;
     const fetchedEntries = await fetchVoucherData(drawDate, drawTime);
+    if (requestId !== dailyBillRequestRef.current) return; // another draw was picked meanwhile
     if (!Array.isArray(fetchedEntries) || fetchedEntries.length === 0) {
       toast('No records found for selected date');
       setDailyBill(null);
@@ -1475,6 +1488,7 @@ const Reports = () => {
 
     // Ensure we have the latest winning numbers (avoid stale state)
     const latestWinningNumbers = await getWinningNumbers(drawDate);
+    if (requestId !== dailyBillRequestRef.current) return;
     const secondPrizeDivisor = selectedDraw?.category === 'GTL' ? 5 : 3;
     // computeSectionTotals now accepts the winningNumbers list to compute prizes
     const computeSectionTotals = (rows, multiplier, wn) => {
@@ -1645,6 +1659,50 @@ const Reports = () => {
         toast.error("Failed to save overlimit/demand entries");
       }
     };
+
+  // Phone: the daily bill shows by itself for the draw in the header.
+  useEffect(() => {
+    if (!phone) return;
+    setDailyBill(null);
+    if (ledger === 'DAILY BILL' && selectedDraw?._id) computeDailyBill();
+  }, [!!phone, ledger, selectedDraw?._id, drawDate]);
+
+  if (phone) {
+    const isBill = ledger === 'DAILY BILL';
+    const bill = dailyBill && (prizeType === 'All'
+      ? { ...dailyBill.totals, winning: dailyBill.totals.prize }
+      : dailyBill.rows[prizeType.toUpperCase()]);
+    return (
+      <div className="flex flex-col gap-5 px-4 py-5 text-white">
+        <h2 className="text-[22px] font-bold">Sale vouchers</h2>
+        <ChipGroup label="Report" value={ledger} onChange={setLedger} options={[['LEDGER', 'Ledger'], ['DAILY BILL', 'Daily bill'], ['VOUCHER', 'Voucher']]} />
+        <ChipGroup label="Prize type" value={prizeType} onChange={setPrizeType} options={['All', 'Hinsa', 'Akra', 'Tandola', 'Pangora'].map((p) => [p, p])} />
+        <button
+          type="button"
+          onClick={() => { if (selectedDraw) handleDownloadPDF(); else { toast.error('Select a draw first.'); phone.pickDraw(); } }}
+          className="min-h-[52px] rounded-lg bg-green-700 text-base font-bold"
+        >
+          Download PDF
+        </button>
+        {isBill && bill && (
+          <section aria-label="Daily bill" className="rounded-xl bg-gray-800 px-4 py-3">
+            <h3 className="mb-1 font-semibold">{prizeType === 'All' ? 'Total, all types' : prizeType}</h3>
+            <dl className="tabular-nums">
+              {[
+                ['First sale', bill.first], ['Second sale', bill.second], ['Total sale', bill.sale], ['Prize amount', bill.winning],
+                ['Safi sale', bill.safi], ['Sub total', bill.subTotal], ['Commission', bill.commission], ['Hissa', bill.hissa],
+              ].map(([name, value]) => (
+                <div key={name} className="flex justify-between border-t border-gray-700 py-1.5">
+                  <dt className="text-gray-300">{name}</dt>
+                  <dd className="font-bold">{Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="bg-gray-900 text-white p-6 rounded-xl max-w-4xl mx-auto">

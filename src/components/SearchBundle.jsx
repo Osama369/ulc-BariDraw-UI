@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 import { isDrawVisibleForHistory, formatDrawOptionLabel } from '../utils/drawVisibility';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
 
-const SearchBundle = () => {
+const SearchBundle = ({ phone = null }) => {
   const userData = useSelector((state) => state.user);
   const role = userData?.user?.role || localStorage.getItem('role') || 'user';
   const token = userData?.token || localStorage.getItem('token');
@@ -15,11 +15,13 @@ const SearchBundle = () => {
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState([]);
 
-  const { draws } = useDrawsAutoSync({
+  const { draws: ownDraws } = useDrawsAutoSync({
     tokenCandidates: [token, localStorage.getItem('token'), localStorage.getItem('adminToken')],
     filterFn: isDrawVisibleForHistory,
     pollMs: 30000,
+    enabled: !phone,
   });
+  const draws = phone ? phone.draws : ownDraws; // phone: list and draw come from the shared header
 
   useEffect(() => {
     if (!selectedDraw) return;
@@ -29,6 +31,8 @@ const SearchBundle = () => {
       toast('Selected draw changed. Please reselect draw.');
     }
   }, [draws, selectedDraw]);
+
+  useEffect(() => { if (phone) { setSelectedDraw(phone.draw?._id || ''); setResults([]); } }, [phone?.draw?._id]);
 
   const handleSearch = async () => {
     if (!selectedDraw) return toast.error('Select draw first');
@@ -61,6 +65,43 @@ const SearchBundle = () => {
   };
 
   const isDistributor = role === 'distributor';
+
+  if (phone) {
+    return (
+      <form
+        className="flex flex-col gap-4 px-4 py-5"
+        onSubmit={(e) => { e.preventDefault(); if (selectedDraw) handleSearch(); else { toast.error('Select a draw first.'); phone.pickDraw(); } }}
+      >
+        <h2 className="text-[22px] font-bold">Search bundle</h2>
+        <label className="block">
+          <span className="mb-2 block text-sm text-gray-300">Number</span>
+          {/* "tel" opens a number pad that also has the + key */}
+          <input
+            type="tel"
+            autoComplete="off"
+            value={bundleNo}
+            onChange={(e) => { setBundleNo(e.target.value); setResults([]); }}
+            className="h-[54px] w-full rounded-lg border-2 border-purple-400 bg-gray-800 px-3.5 text-[22px] font-bold"
+          />
+        </label>
+        <button type="submit" disabled={loading} className="min-h-[50px] rounded-lg bg-purple-700 text-base font-bold text-white disabled:opacity-60">
+          {loading ? 'Searching...' : 'Search'}
+        </button>
+        {results.length > 0 && (
+          <div className="tabular-nums">
+            <p className="mb-2 text-sm text-gray-400">{results.length} found in this draw</p>
+            {results.map((r) => (
+              <div key={`${r.docId}-${r.entryId || r.no}`} className="flex min-h-12 items-center border-t border-gray-700">
+                <span className="flex-1 text-lg font-semibold">{r.no}</span>
+                <span className="w-24 text-right">F {Number(r.firstPrice || 0).toLocaleString()}</span>
+                <span className="w-24 text-right text-gray-300">S {Number(r.secondPrice || 0).toLocaleString()}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </form>
+    );
+  }
 
   return (
     <div className="p-4">

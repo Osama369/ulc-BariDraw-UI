@@ -13,8 +13,9 @@ import toast from 'react-hot-toast';
 import Spinner from './Spinner'
 import DistributorSaleView from './DistributorSaleView';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
-import { isDrawVisibleForSell, isDrawVisibleForHistory, formatDrawOptionLabel } from '../utils/drawVisibility';
+import { isDrawVisibleForSell, isDrawVisibleForHistory, formatDrawOptionLabel, getDrawClosesAt } from '../utils/drawVisibility';
 import { parseSmsText } from '../utils/smsParse';
+import MobileEntry from './mobile/MobileEntry';
 import "jspdf-autotable";
 import {
   FaUser,
@@ -120,8 +121,10 @@ const EntriesTable = React.memo(
     onToggleSelectEntry,
     onDeleteRecord,
     onDeleteEntry,
+    compact = false, // phone layout: narrow columns, bigger touch areas
+    canDelete = true,
   }) {
-    const ROW_HEIGHT = 46;
+    const ROW_HEIGHT = compact ? 40 : 46;
     const OVERSCAN = 10;
     const scrollRef = useRef(null);
     const [scrollTop, setScrollTop] = useState(0);
@@ -197,22 +200,35 @@ const EntriesTable = React.memo(
     const topPadding = startIndex * ROW_HEIGHT;
     const bottomPadding = (totalRows - endIndex) * ROW_HEIGHT;
 
+    const tableClass = compact
+      ? 'w-full table-fixed text-[15px] text-left'
+      : 'min-w-[620px] w-full table-fixed text-[17px] text-left';
+    const colGroup = compact ? (
+      <colgroup>
+        {['12%', '26%', '20.5%', '20.5%', '21%'].map((width, i) => <col key={i} style={{ width }} />)}
+      </colgroup>
+    ) : (
+      <colgroup>
+        <col className="w-11" />
+        <col />
+        <col className="w-20" />
+        <col className="w-20" />
+        <col className="w-[86px]" />
+      </colgroup>
+    );
+
     return (
       <div className="flex-1 min-h-0 flex flex-col overflow-x-auto">
         {/* Fixed header */}
-        <table className="min-w-[620px] w-full table-fixed text-[17px] text-left">
-          <colgroup>
-            <col className="w-11" />
-            <col />
-            <col className="w-20" />
-            <col className="w-20" />
-            <col className="w-[86px]" />
-          </colgroup>
+        <table className={tableClass}>
+          {colGroup}
           <thead>
             <tr className="bg-gray-800 border-b border-gray-700">
-              <th className="px-3 py-2">
+              <th className={compact ? "h-8" : "px-3 py-2"}>
                 <input
                   type="checkbox"
+                  aria-label="Select all"
+                  className={compact ? "mx-auto block h-[18px] w-[18px] accent-purple-400" : undefined}
                   checked={allSelected}
                   onChange={(e) => {
                     if (e.target.checked) {
@@ -226,10 +242,10 @@ const EntriesTable = React.memo(
                   }}
                 />
               </th>
-              <th className="px-3 py-2">Bundle</th>
-              <th className="px-3 py-2">1st</th>
-              <th className="px-3 py-2">2nd</th>
-              <th className="px-3 py-2">Action</th>
+              <th className={compact ? "pl-1 text-sm" : "px-3 py-2"}>Bundle</th>
+              <th className={compact ? "text-right text-sm" : "px-3 py-2"}>1st</th>
+              <th className={compact ? "text-right text-sm" : "px-3 py-2"}>2nd</th>
+              <th className={compact ? "text-center text-sm" : "px-3 py-2"}>Action</th>
             </tr>
           </thead>
         </table>
@@ -237,7 +253,7 @@ const EntriesTable = React.memo(
         {/* Scroll only the rows */}
         <div
           ref={scrollRef}
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain app-scroll"
+          className={`flex-1 min-h-0 overflow-y-auto overscroll-contain ${compact ? "phone-scroll" : "app-scroll"}`}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         >
           {groups.length === 0 ? (
@@ -245,14 +261,8 @@ const EntriesTable = React.memo(
               No entries yet.
             </div>
           ) : (
-            <table className="min-w-[620px] w-full table-fixed text-[17px] text-left">
-              <colgroup>
-                <col className="w-11" />
-                <col />
-                <col className="w-20" />
-                <col className="w-20" />
-                <col className="w-[86px]" />
-              </colgroup>
+            <table className={tableClass}>
+              {colGroup}
               <tbody>
                 {topPadding > 0 && (
                   <tr>
@@ -270,6 +280,54 @@ const EntriesTable = React.memo(
                     if (canDeleteRecord) return onDeleteRecord(g.parentId);
                     if (canDeleteEntry) return onDeleteEntry(entry);
                   };
+
+                  if (compact) {
+                    const selected = selectedSet.has(key);
+                    const next = flatRows[startIndex + idx + 1];
+                    const isLastRow = !next || next.group !== g;
+                    const amount = (value) => {
+                      const text = Number(value || 0).toLocaleString();
+                      return <span className={text.length > 7 ? 'text-xs' : undefined}>{text}</span>;
+                    };
+                    return (
+                      <tr
+                        key={key || `${g.groupKey}_${startIndex + idx}`}
+                        className={`border-b ${isLastRow ? 'border-gray-600' : 'border-gray-800'} ${selected ? 'bg-purple-900/60' : ''}`}
+                        style={{ height: `${ROW_HEIGHT}px` }}
+                      >
+                        <td className="p-0">
+                          <label className="grid h-[39px] place-items-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${entry.no}`}
+                              checked={selected}
+                              onChange={() => onToggleSelectEntry(key)}
+                              className="h-[18px] w-[18px] accent-purple-400"
+                              disabled={!key}
+                            />
+                          </label>
+                        </td>
+                        <td className="p-0 pl-1 text-lg font-bold tabular-nums">{entry.no}</td>
+                        <td className="p-0 text-right tabular-nums">{amount(entry.f)}</td>
+                        <td className="p-0 text-right tabular-nums">{amount(entry.s)}</td>
+                        <td className="p-0">
+                          {isFirstRow && canDelete && (
+                            <button
+                              type="button"
+                              onClick={onDelete}
+                              disabled={!canDeleteRecord && !canDeleteEntry}
+                              aria-label={g.rows.length > 1 ? `Delete these ${g.rows.length} entries` : `Delete ${entry.no}`}
+                              className="grid h-[39px] w-full place-items-center disabled:opacity-40"
+                            >
+                              <span className="grid h-[30px] w-[30px] place-items-center rounded-full bg-rose-200 text-sm text-rose-700">
+                                <FaTrash aria-hidden="true" />
+                              </span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  }
 
                   return (
                     <tr
@@ -325,14 +383,18 @@ const EntriesTable = React.memo(
   },
   (prev, next) =>
     prev.entries === next.entries &&
-    prev.selectedEntries === next.selectedEntries
+    prev.selectedEntries === next.selectedEntries &&
+    prev.compact === next.compact &&
+    prev.canDelete === next.canDelete
 );
 
 // Hooks to manage states of the variables
 // State for ledger selection, date, and draw time
 //const [user, setUser] = useState(null);
 // using the redux slice reducer
-const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) => {
+// `phone` is set only for clients on a phone: { draws, draw, active, pickDraw }. The draw is
+// then picked in the phone header, which all phone screens share.
+const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, phone = null }) => {
   const dispatch = useDispatch();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -435,10 +497,12 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
   const [ledger, setLedger] = useState("LEDGER");
   const [drawTime, setDrawTime] = useState("11 AM");  // time slot
   const [drawDate, setDrawDate] = useState(new Date().toISOString().split('T')[0]); // date
-  const { draws } = useDrawsAutoSync({
+  const { draws: ownDraws } = useDrawsAutoSync({
     tokenCandidates: [token, localStorage.getItem('token'), localStorage.getItem('adminToken')],
     pollMs: 30000,
+    enabled: !phone,
   });
+  const draws = phone ? phone.draws : ownDraws;
   const [selectedDraw, setSelectedDraw] = useState(null);
   const [closingTime, setClosingTime] = useState("");
   const [closingTimeObj, setClosingTimeObj] = useState(null);
@@ -449,6 +513,9 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
   const voucherDataRef = useRef(voucherData);
   // Entry save queue (see flushSaveQueue).
   const saveQueueRef = useRef([]);
+  // Goes up after every save and delete. Records loaded before the change are then
+  // out of date: showing them would hide a saved entry or bring back a deleted one.
+  const dataVersionRef = useRef(0);
   const saveInFlightRef = useRef(false);
   const tempSeqRef = useRef(0);
   const selectedDrawIdRef = useRef(null);
@@ -540,6 +607,21 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
   }, [draws, selectedDraw]);
 
   useEffect(() => {
+    if (!phone) return;
+    setSelectedDraw(phone.draw);
+    if (phone.draw?.draw_date) setDrawDate(new Date(phone.draw.draw_date).toISOString().split('T')[0]);
+  }, [phone?.draw]);
+
+  // Phone: switch to the "draw is closed" view the moment the draw closes.
+  const [, setClosedTick] = useState(0);
+  useEffect(() => {
+    const left = phone && selectedDraw ? getDrawClosesAt(selectedDraw) - Date.now() : 0;
+    if (!(left > 0) || left > 2 ** 31 - 1) return undefined; // longer waits overflow setTimeout
+    const timer = setTimeout(() => setClosedTick((n) => n + 1), left + 50);
+    return () => clearTimeout(timer);
+  }, [phone, selectedDraw]);
+
+  useEffect(() => {
     const fetchParties = async () => {
       try {
         const token = localStorage.getItem('token');
@@ -587,6 +669,8 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
     // A selection belongs to the draw it was made in.
     setSelectedEntries([]);
     setSelectAll(false);
+    // Phone: don't show the last draw's rows under the new draw's name while it loads.
+    if (phone) setEntries((prev) => prev.filter((row) => row._drawId && row._drawId === selectedDraw?._id));
     if (selectedDraw) {
       // these functions are defined below in the component
       try {
@@ -813,6 +897,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
       }, {
         headers: { Authorization: `Bearer ${localStorage.getItem("token") || token}` },
       });
+      dataVersionRef.current += 1;
       syncBalance(response.data?.newBalance);
 
       const createdDocs = response.data?.newDataList || (response.data?.newData ? [response.data.newData] : []);
@@ -846,7 +931,10 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
       };
       setVoucherData(swapIn);
       setEntries(swapIn);
-      toast.success(rowCount === 1 ? "Record saved" : `${rowCount} records saved`, { id: 'entry-save' });
+      showSaved(
+        rowCount === 1 ? "Record saved" : `${rowCount} records saved`,
+        createdDocs.map((doc) => doc?._id).filter(Boolean)
+      );
     } catch (error) {
       // Remove only this request's rows; entries queued or saved meanwhile stay.
       setVoucherData(withoutBatch);
@@ -940,7 +1028,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
 
   
 
-  const getAndSetVoucherData = async () => {  // use in to fetch data base on time/date
+  const getAndSetVoucherData = async ({ background = false } = {}) => {  // use in to fetch data base on time/date
     if (!(selectedDraw && selectedDraw._id)) {
       // No draw selected — clear displayed entries and skip fetching.
       setVoucherData([]);
@@ -949,9 +1037,16 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
     }
 
     const drawId = selectedDraw._id;
-    const fetchedData = await fetchVoucherData(drawDate);
-    // The user may have switched draws while this was loading.
-    if (selectedDrawIdRef.current !== drawId) return;
+    let fetchedData;
+    let version;
+    do {
+      version = dataVersionRef.current;
+      fetchedData = await fetchVoucherData(drawDate);
+      // The user may have switched draws while this was loading.
+      if (selectedDrawIdRef.current !== drawId) return;
+      // The 30s refresh just waits for its next turn; opening a draw loads again.
+      if (background && version !== dataVersionRef.current) return;
+    } while (version !== dataVersionRef.current);
 
     // Only use records that match the selectedDraw (backend should already filter by drawId)
     const filteredRecords = (Array.isArray(fetchedData) ? fetchedData : []).filter((record) => {
@@ -973,7 +1068,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
   // imported DBF file) every 30s and when the window regains focus.
   const refreshFromServerRef = useRef(null);
   refreshFromServerRef.current = async () => {
-    await getAndSetVoucherData();
+    await getAndSetVoucherData({ background: true });
     try {
       const id = JSON.parse(atob(String(token).split('.')[1] || '')).id;
       if (!id) return;
@@ -995,25 +1090,63 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
 
   // delete handler the record based on id 
 
+  // Deletes ask first: a browser box on computers, a sheet on phones.
+  const [confirmSheet, setConfirmSheet] = useState(null);
+  const askToDelete = (message) => {
+    if (!phone) return window.confirm(message);
+    return new Promise((resolve) => {
+      setConfirmSheet({ message, answer: (ok) => { setConfirmSheet(null); resolve(ok); } });
+    });
+  };
+
+  const deleteRecordById = async (parentId) => {
+    const response = await axios.delete(`/api/v1/data/delete-data/${parentId}`, {
+      headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+    });
+    dataVersionRef.current += 1;
+    syncBalance(response.data?.newBalance);
+    setEntries((prev) => prev.filter((e) => e.parentId !== parentId));
+    setVoucherData((prev) => prev.filter((e) => e.parentId !== parentId));
+  };
+
+  // Phone: the "saved" message offers Undo for the records it is about.
+  const undoSaved = async (recordIds) => {
+    toast.loading('Removing...', { id: 'entry-save' });
+    try {
+      for (const id of recordIds) await deleteRecordById(id);
+      toast.success('Removed', { id: 'entry-save' });
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Could not undo. Check the table.', { id: 'entry-save' });
+    }
+  };
+  const showSaved = (text, recordIds) => {
+    if (!phone || recordIds.length === 0) {
+      toast.success(text, { id: 'entry-save' });
+      return;
+    }
+    toast.success(
+      <span className="flex items-center gap-3">
+        {text}
+        <button type="button" onClick={() => undoSaved(recordIds)} className="-my-2 min-h-11 px-2 font-bold underline">Undo</button>
+      </span>,
+      { id: 'entry-save', duration: 5000 }
+    );
+  };
+
   const handleDeleteRecord = async (parentId) => {
     if (blockIfDrawClosed()) return;
 
     // Ask for confirmation before deleting
-    const ok = window.confirm('Do you want to delete this record?');
+    const numbers = entries.filter((e) => e.parentId === parentId).map((e) => e.no);
+    const ok = await askToDelete(
+      phone
+        ? `${numbers.length} ${numbers.length === 1 ? 'entry' : 'entries'} will be removed: ${numbers.slice(0, 8).join(', ')}${numbers.length > 8 ? ' and more' : ''}.`
+        : 'Do you want to delete this record?'
+    );
     if (!ok) return;
 
     try {
-      const token = localStorage.getItem('token');
-
-      const response = await axios.delete(`/api/v1/data/delete-data/${parentId}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      syncBalance(response.data?.newBalance);
-      setEntries((prev) => prev.filter((e) => e.parentId !== parentId));
-      setVoucherData((prev) => prev.filter((e) => e.parentId !== parentId));
+      await deleteRecordById(parentId);
       toast.success('Record deleted successfully');
 
     } catch (error) {
@@ -1040,10 +1173,10 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
       return;
     }
     const allOnScreen = idsToDelete.length === visibleIds.size;
-    const ok = window.confirm(
+    const ok = await askToDelete(
       allOnScreen
         ? `Delete ALL ${idsToDelete.length} entries of this draw?`
-        : `Delete ${idsToDelete.length} selected entries?`
+        : `Delete ${idsToDelete.length} selected ${idsToDelete.length === 1 ? 'entry' : 'entries'}?`
     );
     if (!ok) return;
     try {
@@ -1058,6 +1191,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
 
       const deletedCount = response.data?.deletedCount ?? idsToDelete.length;
       toast.success(`${deletedCount} entries deleted`);
+      dataVersionRef.current += 1;
       syncBalance(response.data?.newBalance);
 
       const deleted = new Set(idsToDelete);
@@ -1082,7 +1216,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
     if (!entryId) return;
     if (blockIfDrawClosed()) return;
 
-    const ok = window.confirm("Do you want to delete this entry?");
+    const ok = await askToDelete("Do you want to delete this entry?");
     if (!ok) return;
 
     try {
@@ -1091,6 +1225,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
         headers: { Authorization: `Bearer ${token}` },
         data: { entryIds: [entryId] },
       });
+      dataVersionRef.current += 1;
       syncBalance(response.data?.newBalance);
       setEntries((prev) => prev.filter((e) => e.objectId !== entryId));
       setVoucherData((prev) => prev.filter((e) => e.objectId !== entryId));
@@ -4237,6 +4372,63 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
   };
 
   {/* Main Content */ }
+
+  if (phone) {
+    const closed = isPastClosingTime();
+    const selected = new Set(selectedEntries);
+    return (
+      <MobileEntry
+        active={phone.active}
+        draw={selectedDraw}
+        closed={closed}
+        onPickDraw={phone.pickDraw}
+        values={{ no, f, s }}
+        setValue={{ no: setNo, f: setF, s: setS }}
+        auto={autoMode}
+        setAuto={setAutoMode}
+        summary={distributorSummary}
+        selectedCount={entries.filter((e) => selected.has(e.objectId)).length}
+        copiedCount={copiedEntries.length}
+        winningNumbers={winningNumbers}
+        onSubmit={handleSingleEntrySubmit}
+        schemeHandlers={{
+          paltiAkr: handlePaltiAKR,
+          paltiTandula: handlePaltiTandula,
+          tandola24: handleChakriRing,
+          tandulla12: handle3FigureRingWithX,
+          pangoraPalti: handle4FigurePacket,
+          akr6: handleAKR2Figure,
+          fmbAkr: handleAKR2Figure3Jaga,
+          ringAkr: handleRingPlusAKR,
+        }}
+        onDeleteSelected={handleDeleteSelected}
+        onCopySelected={() => { handleCopySelected(); setSelectedEntries([]); }}
+        onPaste={handlePasteCopied}
+        sms={{
+          open: showModal,
+          text: smsInput,
+          entries: parsedEntries,
+          error: smsError,
+          onOpen: () => setShowModal(true),
+          onClose: closeSmsModal,
+          onChange: (text) => { setSmsInput(text); setParsedEntries(parseSMS(text)); },
+          onConfirm: handleConfirmPaste,
+        }}
+        confirm={confirmSheet}
+      >
+        <EntriesTable
+          compact
+          canDelete={!closed}
+          entries={deferredEntries}
+          selectedEntries={selectedEntries}
+          setSelectedEntries={setSelectedEntries}
+          onToggleSelectEntry={toggleSelectEntry}
+          onDeleteRecord={handleDeleteRecord}
+          onDeleteEntry={handleDeleteEntry}
+        />
+      </MobileEntry>
+    );
+  }
 
 
 

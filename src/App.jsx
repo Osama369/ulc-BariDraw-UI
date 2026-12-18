@@ -18,6 +18,7 @@ import AdminLogin from './pages/admin/AdminLogin';
 import AdminProtectedRoute from './components/AdminProtectedRoute';
 import AdminPublicRoute from './components/AdminPublicRoute';
 import { Toaster } from 'react-hot-toast';
+import { useIsPhone } from './hooks/useIsPhone';
 import RoleBasedComponent from './components/RoleBasedRoute';
 import RoleProtectedRoute from './components/RoleProtectedRoute';
 import DistributerUsers from './pages/distributor/DistributerUsers';
@@ -29,10 +30,15 @@ import DrawList from './pages/admin/DrawList';
 // this is the routing setup 
 function App() {
   const { loading } = useSelector(state => state.alertSlice)
+  const isPhone = useIsPhone();
   return (
 
     <BrowserRouter>
-    <Toaster position="top-right" />
+    {isPhone ? (
+      <Toaster position="bottom-center" containerStyle={{ bottom: 'var(--toast-bottom, 16px)' }} />
+    ) : (
+      <Toaster position="top-right" />
+    )}
       {loading ? (<Spinner />) : (<Routes>
         {/* homepage will be protected route  */}
         <Route path="/" element={
