@@ -14,6 +14,7 @@ import Spinner from './Spinner'
 import DistributorSaleView from './DistributorSaleView';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
 import { isDrawVisibleForSell, isDrawVisibleForHistory, formatDrawOptionLabel } from '../utils/drawVisibility';
+import { parseSmsText } from '../utils/smsParse';
 import "jspdf-autotable";
 import {
   FaUser,
@@ -468,6 +469,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
   const [selectAll, setSelectAll] = useState(false);
   const [copiedEntries, setCopiedEntries] = useState([]);
   const [smsInput, setSmsInput] = useState("");
+  const [smsError, setSmsError] = useState("");
   const [parsedEntries, setParsedEntries] = useState([]);
   const [showModal, setShowModal] = useState(false);
   const [showImportDBFModal, setShowImportDBFModal] = useState(false);
@@ -511,29 +513,15 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
     );
   }, [ledger]);
 
-  // pasr sms function
+  // Parse a pasted SMS ("48, 98, 2000 by 8000" lines, or the older "12.34 f100 s50").
+  // A wrong format shows an error and adds nothing.
   const parseSMS = (sms) => {
-    if (!sms) return [];
-
-    // Extract F and S values (e.g., f0 s50)
-    const fMatch = sms.match(/f(\d+)/i);
-    const sMatch = sms.match(/s(\d+)/i);
-
-    const fValue = fMatch ? parseInt(fMatch[1]) : 0;
-    const sValue = sMatch ? parseInt(sMatch[1]) : 0;
-
-    // Remove f/s part from string to isolate numbers
-    const numbersPart = sms.replace(/f\d+/i, "").replace(/s\d+/i, "");
-
-    // Split by '.' and filter empty
-    const numbers = numbersPart.split(".").filter(Boolean);
-
-    // Create entries
-    return numbers.map((no, index) => ({
+    const { entries: parsed = [], error } = parseSmsText(sms);
+    setSmsError(error || "");
+    if (error) return [];
+    return parsed.map((e, index) => ({
       id: entries.length + index + 1,
-      no: no,
-      f: fValue,
-      s: sValue,
+      ...e,
       selected: false,
     }));
   };
@@ -623,6 +611,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
   const closeSmsModal = () => {
     setShowModal(false);
     setSmsInput("");
+    setSmsError("");
     setParsedEntries([]);
   };
 
@@ -636,13 +625,14 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
     }
 
     if (parsedEntries.length === 0) {
-      toast("No entries to add.");
+      toast(smsError || "No entries to add. Press Preview first.");
       return;
     }
 
     addEntry(parsedEntries);
     setShowModal(false);
     setSmsInput("");
+    setSmsError("");
     setParsedEntries([]);
   };
 
@@ -4438,6 +4428,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
                 type="button"
                 onClick={() => {
                   setSmsInput("");
+                  setSmsError("");
                   setParsedEntries([]);
                   setShowModal(true);
                 }}
@@ -4635,10 +4626,14 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false }) 
 
             <textarea
               className="w-full border text-black rounded p-2 h-24 mb-4"
-              placeholder="Paste SMS here"
+              placeholder={"Paste SMS here\n48, 98, 2000 by 8000"}
               value={smsInput}
-              onChange={(e) => setSmsInput(e.target.value)}
+              onChange={(e) => { setSmsInput(e.target.value); setSmsError(""); setParsedEntries([]); }}
             ></textarea>
+
+            {smsError && (
+              <p role="alert" className="-mt-2 mb-3 rounded bg-red-50 px-2 py-1.5 text-sm text-red-700">{smsError}</p>
+            )}
 
             <button
               onClick={() => setParsedEntries(parseSMS(smsInput))}
