@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { FaEllipsisH, FaSignOutAlt } from 'react-icons/fa';
 import { useNavigate } from 'react-router-dom';
 import { setUser } from '../redux/features/userSlice';
+import { confirmLogout } from '../utils/unsavedEntries';
 
 const CompactHeader = ({ onToggleSidebar }) => {
   const dispatch = useDispatch();
@@ -10,6 +11,7 @@ const CompactHeader = ({ onToggleSidebar }) => {
   const userData = useSelector((s) => s.user);
 
   const handleLogout = () => {
+    if (!confirmLogout()) return;
     try {
       dispatch(setUser(null));
     } catch (err) {

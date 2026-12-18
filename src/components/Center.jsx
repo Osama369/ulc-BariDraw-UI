@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useDeferredValue, useCallback } from 'react';
+import { flushSync } from 'react-dom';
 import { data, useNavigate } from 'react-router-dom';
 import axios from "axios";
 import jsPDF from "jspdf";
@@ -16,6 +17,11 @@ import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
 import { isDrawVisibleForSell, isDrawVisibleForHistory, formatDrawOptionLabel, getDrawClosesAt } from '../utils/drawVisibility';
 import { parseSmsText } from '../utils/smsParse';
 import MobileEntry from './mobile/MobileEntry';
+import { isOnline, useOnline } from '../utils/connection';
+import {
+  addUnsaved, confirmSaved, countOf, currentUserId, entriesText, failureKind, isSavingUnsaved, listUnsaved, onEntriesSaved,
+  postRecords, rememberUser, rememberedUser, removeUnsaved, removeUnsavedRows, totalOf, unsavedRows, updateUnsaved, useUnsaved,
+} from '../utils/unsavedEntries';
 import "jspdf-autotable";
 import {
   FaUser,
@@ -67,6 +73,7 @@ const toVoucherRows = (records) => (records || []).flatMap((record) =>
     f: item.firstPrice,
     s: item.secondPrice,
     selected: false,
+    _saveKey: record.saveKey,
   }))
 );
 
@@ -80,7 +87,11 @@ const DrawCountdown = React.memo(function DrawCountdown({ selectedDraw }) {
     }
 
     let initialMs = null;
-    if (typeof selectedDraw.remainingMs === 'number') {
+    if (selectedDraw.isExpired) {
+      initialMs = 0;
+    } else if (selectedDraw.closesAt) { // remainingMs is as old as the draw list itself
+      initialMs = Math.max(new Date(selectedDraw.closesAt).getTime() - Date.now(), 0);
+    } else if (typeof selectedDraw.remainingMs === 'number') {
       initialMs = Math.max(selectedDraw.remainingMs, 0);
     } else if (selectedDraw.draw_date) {
       const drawDateObj = new Date(selectedDraw.draw_date);
@@ -121,6 +132,7 @@ const EntriesTable = React.memo(
     onToggleSelectEntry,
     onDeleteRecord,
     onDeleteEntry,
+    onDeleteUnsaved, // a record that is still only on this device
     compact = false, // phone layout: narrow columns, bigger touch areas
     canDelete = true,
   }) {
@@ -276,7 +288,14 @@ const EntriesTable = React.memo(
                   const showActionInViewport = isFirstRow || !prevVisible || prevVisible.group.groupKey !== g.groupKey;
                   const canDeleteRecord = !!g.parentId;
                   const canDeleteEntry = !!entry?.objectId;
+                  const waiting = !!entry?._waiting;
+                  const notSaved = waiting && (
+                    <span className={`block truncate text-[11px] font-normal leading-tight ${entry._error ? 'text-red-300' : 'text-amber-300'}`}>
+                      {entry._error || 'Not saved'}
+                    </span>
+                  );
                   const onDelete = () => {
+                    if (waiting) return onDeleteUnsaved(entry._batchId);
                     if (canDeleteRecord) return onDeleteRecord(g.parentId);
                     if (canDeleteEntry) return onDeleteEntry(entry);
                   };
@@ -292,7 +311,7 @@ const EntriesTable = React.memo(
                     return (
                       <tr
                         key={key || `${g.groupKey}_${startIndex + idx}`}
-                        className={`border-b ${isLastRow ? 'border-gray-600' : 'border-gray-800'} ${selected ? 'bg-purple-900/60' : ''}`}
+                        className={`border-b ${isLastRow ? 'border-gray-600' : 'border-gray-800'} ${selected ? 'bg-purple-900/60' : waiting ? 'bg-amber-950/60' : ''}`}
                         style={{ height: `${ROW_HEIGHT}px` }}
                       >
                         <td className="p-0">
@@ -307,15 +326,15 @@ const EntriesTable = React.memo(
                             />
                           </label>
                         </td>
-                        <td className="p-0 pl-1 text-lg font-bold tabular-nums">{entry.no}</td>
+                        <td className="p-0 pl-1 text-lg font-bold leading-tight tabular-nums">{entry.no}{notSaved}</td>
                         <td className="p-0 text-right tabular-nums">{amount(entry.f)}</td>
                         <td className="p-0 text-right tabular-nums">{amount(entry.s)}</td>
                         <td className="p-0">
-                          {isFirstRow && canDelete && (
+                          {isFirstRow && (canDelete || waiting) && (
                             <button
                               type="button"
                               onClick={onDelete}
-                              disabled={!canDeleteRecord && !canDeleteEntry}
+                              disabled={!waiting && !canDeleteRecord && !canDeleteEntry}
                               aria-label={g.rows.length > 1 ? `Delete these ${g.rows.length} entries` : `Delete ${entry.no}`}
                               className="grid h-[39px] w-full place-items-center disabled:opacity-40"
                             >
@@ -332,7 +351,7 @@ const EntriesTable = React.memo(
                   return (
                     <tr
                       key={key || `${g.groupKey}_${startIndex + idx}`}
-                      className="border-b border-gray-700 hover:bg-gray-700/30"
+                      className={`border-b border-gray-700 hover:bg-gray-700/30 ${waiting ? 'bg-amber-950/60' : ''}`}
                       style={{ height: `${ROW_HEIGHT}px` }}
                     >
                       <td className="px-3 py-2.5 align-middle">
@@ -344,7 +363,7 @@ const EntriesTable = React.memo(
                           disabled={!key}
                         />
                       </td>
-                      <td className="px-3 py-2.5 font-semibold tabular-nums align-middle">{entry.no}</td>
+                      <td className={`px-3 ${waiting ? 'py-0 leading-tight' : 'py-2.5'} font-semibold tabular-nums align-middle`}>{entry.no}{notSaved}</td>
                       <td className="px-3 py-2.5 tabular-nums align-middle">{entry.f}</td>
                       <td className="px-3 py-2.5 tabular-nums align-middle">{entry.s}</td>
                       <td className="px-3 py-2.5 align-middle">
@@ -352,9 +371,9 @@ const EntriesTable = React.memo(
                           <button
                             onClick={onDelete}
                             className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-rose-200/90 text-rose-700 hover:bg-rose-200 disabled:opacity-60"
-                            disabled={!canDeleteRecord && !canDeleteEntry}
+                            disabled={!waiting && !canDeleteRecord && !canDeleteEntry}
                             title={
-                              canDeleteRecord
+                              waiting || canDeleteRecord
                                 ? 'Delete record'
                                 : canDeleteEntry
                                   ? 'Delete entry'
@@ -507,17 +526,23 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
   const [closingTime, setClosingTime] = useState("");
   const [closingTimeObj, setClosingTimeObj] = useState(null);
   const [formattedClosingTime, setFormattedClosingTime] = useState("");
-  const [entries, setEntries] = useState([]);  // table entries
-  // Authoritative voucher data used for optimistic updates and fast UI show
-  const [voucherData, setVoucherData] = useState([]);
-  const voucherDataRef = useRef(voucherData);
+  // The table: what the server has for this draw, then what is still only on this device.
+  const [savedEntries, setSavedEntries] = useState([]);
+  const userId = currentUserId();
+  const unsaved = useUnsaved(userId);
+  const online = useOnline();
+  const entries = useMemo(() => {
+    const savedKeys = new Set(savedEntries.map((row) => row._saveKey).filter(Boolean));
+    const rows = unsavedRows(unsaved, selectedDraw?._id).filter((row) => !savedKeys.has(row._batchId));
+    return rows.length ? [...savedEntries, ...rows] : savedEntries;
+  }, [savedEntries, unsaved, selectedDraw?._id]);
+  const loadedDrawIdRef = useRef(null); // the draw `savedEntries` belongs to
   // Entry save queue (see flushSaveQueue).
   const saveQueueRef = useRef([]);
   // Goes up after every save and delete. Records loaded before the change are then
   // out of date: showing them would hide a saved entry or bring back a deleted one.
   const dataVersionRef = useRef(0);
   const saveInFlightRef = useRef(false);
-  const tempSeqRef = useRef(0);
   const selectedDrawIdRef = useRef(null);
   selectedDrawIdRef.current = selectedDraw?._id || null;
   const userRef = useRef(userData?.user);
@@ -527,7 +552,9 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
   const syncBalance = (newBalance) => {
     const current = userRef.current;
     if (current && typeof newBalance === 'number' && Number.isFinite(newBalance)) {
-      dispatch(setUser({ ...current, balance: newBalance }));
+      const next = { ...current, balance: newBalance };
+      rememberUser(next);
+      dispatch(setUser(next));
     }
   };
   const [no, setNo] = useState('');
@@ -670,7 +697,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
     setSelectedEntries([]);
     setSelectAll(false);
     // Phone: don't show the last draw's rows under the new draw's name while it loads.
-    if (phone) setEntries((prev) => prev.filter((row) => row._drawId && row._drawId === selectedDraw?._id));
+    if (phone) setSavedEntries([]);
     if (selectedDraw) {
       // these functions are defined below in the component
       try {
@@ -686,7 +713,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
       // } catch (err) {}
     } else {
       // When draw is deselected, clear displayed entries so table is empty
-      setEntries([]);
+      setSavedEntries([]);
     }
     // Keyed on the id: a poll that only refreshes the draw's details must not reload the table.
   }, [selectedDraw?._id]);
@@ -788,11 +815,6 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
     }
   }, [drawDate]);
 
-  useEffect(() => {
-    // Keep ref in sync for rollback snapshots inside async handlers
-    voucherDataRef.current = voucherData;
-  }, [voucherData]);
-
   // get the user data profile
   useEffect(() => {
     ; (
@@ -817,10 +839,17 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
             headers: {
               Authorization: `Bearer ${token}`,
             },
+            timeout: rememberedUser() ? 10000 : 0,
           });
+          rememberUser(response.data);
           dispatch(setUser(response.data));
           //setUser(response.data);
         } catch (error) {
+          const known = !error.response && rememberedUser();
+          if (known) { // no internet: open with the last known profile
+            dispatch(setUser(known));
+            return;
+          }
           setError("Failed to load user data");
           console.error(error);
         } finally {
@@ -850,31 +879,51 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
       toast.error("Please select a draw before saving.");
       return;
     }
-    const drawId = selectedDraw._id;
 
-    // Show the rows at once. Each call is one record (one delete button), as before.
-    const batchId = `batch_${++tempSeqRef.current}`;
-    const tempItems = formattedData.map((item) => {
-      const tempId = `temp_${++tempSeqRef.current}`;
-      return {
-        parentId: null,
-        objectId: undefined,
-        no: item.uniqueId,
-        f: item.firstPrice,
-        s: item.secondPrice,
-        selected: false,
-        _tempId: tempId,
-        id: tempId,
-        _batchId: batchId,
-        _drawId: drawId,
-      };
-    });
-    setVoucherData(prevArr => [...prevArr, ...tempItems]);
-    setEntries(prevArr => [...prevArr, ...tempItems]);
+    // Without internet the server can't check the balance, so the last known one counts.
+    const offline = !isOnline();
+    const balance = Number(userRef.current?.balance);
+    if (offline && Number.isFinite(balance)) {
+      const left = balance - totalOf(listUnsaved(userId).filter((r) => !r.error));
+      const total = totalOf([{ rows: formattedData }]);
+      if (total > left) {
+        toast.error(`Not enough balance: ${left.toLocaleString()} left, this needs ${total.toLocaleString()}.`);
+        return;
+      }
+    }
 
-    saveQueueRef.current.push({ drawId, batchId, rows: formattedData });
+    // Kept on this device first, which also shows the rows at once. Each call is one
+    // record (one delete button).
+    let record;
+    try {
+      record = addUnsaved(userId, {
+        draw: selectedDraw,
+        drawName: formatDrawOptionLabel(selectedDraw, { includeStatus: false }),
+        rows: formattedData,
+        waiting: offline,
+      });
+    } catch (error) {
+      console.error('Could not store the entry:', error);
+      toast.error('This device has no space left to keep entries. Free some space and try again.');
+      return;
+    }
+    if (offline) {
+      showSaved('Kept on this device', () => removeUnsaved(userId, [record.id]));
+      return;
+    }
+    saveQueueRef.current.push(record);
     flushSaveQueue();
   };
+
+  // Records that were saved (from here, or by Save data): show the server's rows.
+  useEffect(() => onEntriesSaved((drawId, docs) => {
+    dataVersionRef.current += 1;
+    if (selectedDrawIdRef.current !== drawId) return;
+    flushSync(() => setSavedEntries((prev) => {
+      const loaded = new Set(prev.map((row) => String(row.parentId)));
+      return [...prev, ...toVoucherRows(docs.filter((d) => !loaded.has(String(d._id))))];
+    }));
+  }), []);
 
   // Only one add-data request is in flight at a time. Records typed while it runs
   // wait here and go together in the next request (still one record each), so fast
@@ -886,90 +935,61 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
     saveQueueRef.current = saveQueueRef.current.filter((q) => q.drawId !== drawId);
     saveInFlightRef.current = true;
 
-    const batchIds = new Set(batch.map((q) => q.batchId));
-    const withoutBatch = (rows) => rows.filter((row) => !batchIds.has(row?._batchId));
-    const rowCount = batch.reduce((n, q) => n + q.rows.length, 0);
+    // No answer, or signed out: the records stay on this device until Save data.
+    const keepForLater = (records) => updateUnsaved(userId, records.map((r) => r.id), { waiting: true });
 
     try {
-      const response = await axios.post("/api/v1/data/add-data", {
-        drawId,
-        groups: batch.map((q) => q.rows),
-      }, {
-        headers: { Authorization: `Bearer ${localStorage.getItem("token") || token}` },
-      });
-      dataVersionRef.current += 1;
-      syncBalance(response.data?.newBalance);
-
+      const response = await postRecords(drawId, batch);
       const createdDocs = response.data?.newDataList || (response.data?.newData ? [response.data.newData] : []);
-      const savedByBatch = new Map(batch.map((q, i) => [q.batchId, toVoucherRows(createdDocs[i] ? [createdDocs[i]] : [])]));
-
-      // Put each record's saved rows where its temp rows were; skip rows a refresh already loaded.
-      const swapIn = (rows) => {
-        const loadedIds = new Set(rows.map((row) => String(row?.objectId || '')).filter(Boolean));
-        const next = [];
-        const placed = new Set();
-        for (const row of rows) {
-          const bId = row?._batchId;
-          if (bId && batchIds.has(bId)) {
-            if (!placed.has(bId)) {
-              placed.add(bId);
-              next.push(...(savedByBatch.get(bId) || []).filter((r) => !loadedIds.has(String(r.objectId))));
-            }
-            continue;
-          }
-          next.push(row);
-        }
-        // A refresh dropped the temp rows before the save landed: add the saved rows
-        // if this draw is still on screen.
-        if (selectedDrawIdRef.current === drawId) {
-          for (const q of batch) {
-            if (placed.has(q.batchId)) continue;
-            next.push(...(savedByBatch.get(q.batchId) || []).filter((r) => !loadedIds.has(String(r.objectId))));
-          }
-        }
-        return next;
-      };
-      setVoucherData(swapIn);
-      setEntries(swapIn);
+      confirmSaved(userId, drawId, batch, createdDocs);
+      syncBalance(response.data?.newBalance);
+      const rowCount = countOf(batch);
+      const recordIds = createdDocs.map((doc) => doc?._id).filter(Boolean);
       showSaved(
         rowCount === 1 ? "Record saved" : `${rowCount} records saved`,
-        createdDocs.map((doc) => doc?._id).filter(Boolean)
+        recordIds.length > 0 && (async () => { for (const id of recordIds) await deleteRecordById(id); })
       );
     } catch (error) {
-      // Remove only this request's rows; entries queued or saved meanwhile stay.
-      setVoucherData(withoutBatch);
-      setEntries(withoutBatch);
-      const failedNumbers = batch.flatMap((q) => q.rows.map((r) => r.uniqueId)).join(', ');
-      const serverMessage = error.response?.data?.error || error.message || "Network/server error";
-      console.error("Error adding entries:", serverMessage);
-      toast.error(`Entry ${failedNumbers} not saved: ${serverMessage}`, { duration: 6000 });
+      const kind = failureKind(error);
+      if (kind === 'refused') {
+        // Remove only this request's rows; entries queued or saved meanwhile stay.
+        removeUnsaved(userId, batch.map((r) => r.id));
+        const failedNumbers = batch.flatMap((q) => q.rows.map((r) => r.uniqueId)).join(', ');
+        const serverMessage = error.response?.data?.error || error.message || "Network/server error";
+        console.error("Error adding entries:", serverMessage);
+        toast.error(`Entry ${failedNumbers} not saved: ${serverMessage}`, { duration: 6000 });
+      } else {
+        const kept = [...batch, ...saveQueueRef.current];
+        saveQueueRef.current = [];
+        keepForLater(kept);
+        toast.error(
+          kind === 'login'
+            ? `Your login has expired. ${entriesText(countOf(kept))} kept on this device: log in again, then press Save data.`
+            : `No connection. ${entriesText(countOf(kept))} kept on this device.`,
+          { id: 'entry-save', duration: 6000 }
+        );
+      }
     } finally {
       saveInFlightRef.current = false;
       if (saveQueueRef.current.length > 0) flushSaveQueue();
     }
   };
 
-
-  
+  const requestVoucherData = async (category = "general") => {
+    const response = await axios.get("/api/v1/data/get-data", {
+      params: { category, drawId: selectedDraw._id },
+      headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+    });
+    return response.data?.data || [];
+  };
 
   const fetchVoucherData = async (selectedDate,  category = "general") => {
     try {
-      const token = localStorage.getItem("token");
-
       if (!(selectedDraw && selectedDraw._id)) {
         toast.error("Please select a draw to fetch records.");
         return [];
       }
-      const params = { category, drawId: selectedDraw._id };
-
-      const response = await axios.get("/api/v1/data/get-data", {
-        params,
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      return response.data?.data || [];
+      return await requestVoucherData(category);
     } catch (error) {
       // An empty draw is not an error (older servers answered 404 for it).
       if (error.response?.status !== 404) {
@@ -1031,8 +1051,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
   const getAndSetVoucherData = async ({ background = false } = {}) => {  // use in to fetch data base on time/date
     if (!(selectedDraw && selectedDraw._id)) {
       // No draw selected — clear displayed entries and skip fetching.
-      setVoucherData([]);
-      setEntries([]);
+      setSavedEntries([]);
       return;
     }
 
@@ -1041,7 +1060,21 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
     let version;
     do {
       version = dataVersionRef.current;
-      fetchedData = await fetchVoucherData(drawDate);
+      try {
+        fetchedData = await requestVoucherData();
+      } catch (error) {
+        // An empty draw is not an error (older servers answered 404 for it).
+        if (error.response?.status === 404) fetchedData = [];
+        else {
+          // No answer: keep the rows we have, but never another draw's.
+          if (error.response && !background) toast.error(error.response.data?.error || "Failed to load records");
+          if (selectedDrawIdRef.current === drawId && loadedDrawIdRef.current !== drawId) {
+            setSavedEntries([]);
+            if (!error.response) toast('Entries saved earlier will show when the internet is back.', { id: 'saved-later', duration: 6000 });
+          }
+          return;
+        }
+      }
       // The user may have switched draws while this was loading.
       if (selectedDrawIdRef.current !== drawId) return;
       // The 30s refresh just waits for its next turn; opening a draw loads again.
@@ -1053,15 +1086,13 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
       const recordDrawId = record.drawId?._id || record.drawId || record._doc?.drawId;
       return String(recordDrawId) === String(drawId);
     });
-    const loaded = toVoucherRows(filteredRecords);
+    loadedDrawIdRef.current = drawId;
+    flushSync(() => setSavedEntries(toVoucherRows(filteredRecords)));
 
-    // Keep rows that are still waiting to be saved for this draw.
-    const keepPending = (prev) => [
-      ...loaded,
-      ...prev.filter((row) => row?._tempId && row._drawId === drawId),
-    ];
-    setVoucherData(keepPending);
-    setEntries(keepPending);
+    // Saved earlier, but the reply never came: nothing left to send.
+    const savedKeys = new Set(filteredRecords.map((record) => record.saveKey).filter(Boolean));
+    const arrived = listUnsaved(userId).filter((r) => savedKeys.has(r.id));
+    if (arrived.length) removeUnsaved(userId, arrived.map((r) => r.id));
   };
 
   // Clients: pick up changes made elsewhere (e.g. the distributor deleting an
@@ -1088,6 +1119,13 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
     return () => { clearInterval(timer); window.removeEventListener('focus', tick); };
   }, [selectedDraw?._id, userData?.user?.role]);
 
+  // Back online: load what could not be loaded, and the current balance.
+  const wasOnlineRef = useRef(online);
+  useEffect(() => {
+    if (online && !wasOnlineRef.current && userData?.user?.role !== 'distributor') refreshFromServerRef.current?.().catch(() => {});
+    wasOnlineRef.current = online;
+  }, [online]);
+
   // delete handler the record based on id 
 
   // Deletes ask first: a browser box on computers, a sheet on phones.
@@ -1105,36 +1143,55 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
     });
     dataVersionRef.current += 1;
     syncBalance(response.data?.newBalance);
-    setEntries((prev) => prev.filter((e) => e.parentId !== parentId));
-    setVoucherData((prev) => prev.filter((e) => e.parentId !== parentId));
+    setSavedEntries((prev) => prev.filter((e) => e.parentId !== parentId));
   };
 
-  // Phone: the "saved" message offers Undo for the records it is about.
-  const undoSaved = async (recordIds) => {
+  // Phone: the message after an entry offers Undo, when there is something to undo.
+  const runUndo = async (undo) => {
     toast.loading('Removing...', { id: 'entry-save' });
     try {
-      for (const id of recordIds) await deleteRecordById(id);
+      await undo();
       toast.success('Removed', { id: 'entry-save' });
     } catch (error) {
       toast.error(error.response?.data?.error || 'Could not undo. Check the table.', { id: 'entry-save' });
     }
   };
-  const showSaved = (text, recordIds) => {
-    if (!phone || recordIds.length === 0) {
+  const showSaved = (text, undo) => {
+    if (!phone || !undo) {
       toast.success(text, { id: 'entry-save' });
       return;
     }
     toast.success(
       <span className="flex items-center gap-3">
         {text}
-        <button type="button" onClick={() => undoSaved(recordIds)} className="-my-2 min-h-11 px-2 font-bold underline">Undo</button>
+        <button type="button" onClick={() => runUndo(undo)} className="-my-2 min-h-11 px-2 font-bold underline">Undo</button>
       </span>,
       { id: 'entry-save', duration: 5000 }
     );
   };
 
+  // Entries that are still only on this device can go at any time, without internet too.
+  const blockIfSavingUnsaved = () => {
+    if (!isSavingUnsaved()) return false;
+    toast.error('Wait, the entries are being saved.');
+    return true;
+  };
+  const blockIfOffline = () => {
+    if (isOnline()) return false;
+    toast.error('Saved entries can be deleted only with internet.');
+    return true;
+  };
+  const handleDeleteUnsaved = async (recordId) => {
+    const record = listUnsaved(userId).find((r) => r.id === recordId);
+    if (!record || blockIfSavingUnsaved()) return;
+    const ok = await askToDelete(`${entriesText(record.rows.length)} will be removed from this device: ${record.rows.slice(0, 8).map((r) => r.uniqueId).join(', ')}${record.rows.length > 8 ? ' and more' : ''}.`);
+    if (!ok || blockIfSavingUnsaved()) return;
+    removeUnsaved(userId, [recordId]);
+    toast.success('Removed');
+  };
+
   const handleDeleteRecord = async (parentId) => {
-    if (blockIfDrawClosed()) return;
+    if (blockIfDrawClosed() || blockIfOffline()) return;
 
     // Ask for confirmation before deleting
     const numbers = entries.filter((e) => e.parentId === parentId).map((e) => e.no);
@@ -1158,7 +1215,9 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
 
   // Delete multiple selected entries
   const handleDeleteSelected = async () => {
-    if (blockIfDrawClosed()) return;
+    const selectedKeys = new Set(selectedEntries);
+    const localIds = entries.filter((e) => e._waiting && selectedKeys.has(e._tempId)).map((e) => e._tempId);
+    if (localIds.length ? blockIfSavingUnsaved() : blockIfDrawClosed()) return;
     if (selectedEntries.length === 0) {
       toast("No entries selected!");
       return;
@@ -1168,17 +1227,30 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
     const idsToDelete = selectedEntries.filter(
       (id) => typeof id === "string" && /^[a-f0-9]{24}$/i.test(id) && visibleIds.has(id)
     );
-    if (idsToDelete.length === 0) {
+    if (idsToDelete.length + localIds.length === 0) {
       toast("Selected rows are not saved yet.");
       return;
     }
-    const allOnScreen = idsToDelete.length === visibleIds.size;
+    if (idsToDelete.length && localIds.length && blockIfDrawClosed()) return;
+    if (idsToDelete.length && blockIfOffline()) return;
+    const count = idsToDelete.length + localIds.length;
+    const allOnScreen = count === entries.length;
     const ok = await askToDelete(
       allOnScreen
-        ? `Delete ALL ${idsToDelete.length} entries of this draw?`
-        : `Delete ${idsToDelete.length} selected ${idsToDelete.length === 1 ? 'entry' : 'entries'}?`
+        ? `Delete ALL ${count} entries of this draw?`
+        : `Delete ${count} selected ${count === 1 ? 'entry' : 'entries'}?`
     );
     if (!ok) return;
+    if (localIds.length) {
+      if (blockIfSavingUnsaved()) return;
+      removeUnsavedRows(userId, localIds);
+      setSelectedEntries((prev) => prev.filter((id) => !localIds.includes(id)));
+      if (idsToDelete.length === 0) {
+        setSelectAll(false);
+        toast.success(`${entriesText(localIds.length)} deleted`);
+        return;
+      }
+    }
     try {
       const token = localStorage.getItem("token");
 
@@ -1189,14 +1261,13 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
         data: { entryIds: idsToDelete },
       });
 
-      const deletedCount = response.data?.deletedCount ?? idsToDelete.length;
+      const deletedCount = (response.data?.deletedCount ?? idsToDelete.length) + localIds.length;
       toast.success(`${deletedCount} entries deleted`);
       dataVersionRef.current += 1;
       syncBalance(response.data?.newBalance);
 
       const deleted = new Set(idsToDelete);
-      setEntries((prev) => prev.filter((e) => !deleted.has(e.objectId)));
-      setVoucherData((prev) => prev.filter((e) => !deleted.has(e.objectId)));
+      setSavedEntries((prev) => prev.filter((e) => !deleted.has(e.objectId)));
       setSelectedEntries((prev) => prev.filter((id) => !deleted.has(id)));
       setSelectAll(false);
     } catch (error) {
@@ -1214,7 +1285,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
   const handleDeleteEntry = async (entry) => {
     const entryId = entry?.objectId;
     if (!entryId) return;
-    if (blockIfDrawClosed()) return;
+    if (blockIfDrawClosed() || blockIfOffline()) return;
 
     const ok = await askToDelete("Do you want to delete this entry?");
     if (!ok) return;
@@ -1227,8 +1298,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
       });
       dataVersionRef.current += 1;
       syncBalance(response.data?.newBalance);
-      setEntries((prev) => prev.filter((e) => e.objectId !== entryId));
-      setVoucherData((prev) => prev.filter((e) => e.objectId !== entryId));
+      setSavedEntries((prev) => prev.filter((e) => e.objectId !== entryId));
       setSelectedEntries((prev) => prev.filter((id) => id !== entryId));
       toast.success("Entry deleted");
     } catch (error) {
@@ -4387,7 +4457,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
         auto={autoMode}
         setAuto={setAutoMode}
         summary={distributorSummary}
-        selectedCount={entries.filter((e) => selected.has(e.objectId)).length}
+        selectedCount={entries.filter((e) => (e.objectId || e._waiting) && selected.has(getEntryKey(e))).length}
         copiedCount={copiedEntries.length}
         winningNumbers={winningNumbers}
         onSubmit={handleSingleEntrySubmit}
@@ -4425,6 +4495,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
           onToggleSelectEntry={toggleSelectEntry}
           onDeleteRecord={handleDeleteRecord}
           onDeleteEntry={handleDeleteEntry}
+          onDeleteUnsaved={handleDeleteUnsaved}
         />
       </MobileEntry>
     );
@@ -4442,7 +4513,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
           <div className="text-base font-semibold">
             {(() => {
               const raw = userData?.user?.balance;
-              const num = Number(raw);
+              const num = Number(raw) - totalOf(unsaved.filter((r) => r.waiting && !r.error));
               return !isNaN(num) ? num.toLocaleString() : (raw ?? "-");
             })()}
           </div>
@@ -4642,6 +4713,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
                   onToggleSelectEntry={toggleSelectEntry}
                   onDeleteRecord={handleDeleteRecord}
                   onDeleteEntry={handleDeleteEntry}
+                  onDeleteUnsaved={handleDeleteUnsaved}
                 />
               </div>
             </div>

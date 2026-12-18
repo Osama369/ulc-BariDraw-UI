@@ -15,7 +15,7 @@ const BottomSheet = ({ title, onClose, children }) => {
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="flex min-h-0 flex-col rounded-t-2xl bg-gray-800 px-4 pt-2 text-gray-100 phone-safe-bottom"
+        className="flex min-h-0 flex-col rounded-t-2xl bg-gray-800 px-4 pt-2 text-gray-100 phone-safe-bottom md:mx-auto md:w-full md:max-w-xl"
       >
         <div className="flex min-h-12 shrink-0 items-center">
           <h2 className="flex-1 text-lg font-semibold">{title}</h2>

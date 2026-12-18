@@ -31,6 +31,8 @@ import Reports from './Reports';
 import Hisab from './Hisab';
 import PartyManager from './PartyManager';
 import CompactHeader from './CompactHeader';
+import UnsavedBar from './UnsavedBar';
+import { confirmLogout } from '../utils/unsavedEntries';
 import TotalSaleReport from './TotalSaleReport';
 import Emails from './Emails';
 import SearchBundle from './SearchBundle';
@@ -73,12 +75,14 @@ const Layout = () => {
 //    // utils/auth.js (or inside any component)
 
 const handleLogout = (navigate) => {
+  if (!confirmLogout()) return false;
   localStorage.removeItem("token");
   localStorage.removeItem("user"); // if you're storing user info
   // Optionally show a toast
   toast.success("Logged out successfully!");
   // Navigate to login
   navigate("/login");
+  return true;
 };
 
 
@@ -123,8 +127,7 @@ const handleLogout = (navigate) => {
   } : null), [phoneClient, phoneDraws, phoneDraw, onSellTab]);
 
   const phoneLogout = () => {
-    dispatch(setUser(null));
-    handleLogout(navigate);
+    if (handleLogout(navigate)) dispatch(setUser(null));
   };
 
 
@@ -282,6 +285,7 @@ const handleLogout = (navigate) => {
       ) : (
         <CompactHeader onToggleSidebar={() => setSidebarVisible(v => !v)} />
       )}
+      {user && !['distributor', 'admin'].includes(user.role) && <UnsavedBar />}
 
       <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
         {/* Phones keep it mounted, so a half-typed entry survives a look at another tab. */}

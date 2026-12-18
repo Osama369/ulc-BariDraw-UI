@@ -12,14 +12,11 @@ export const isDrawExpired = (draw) => {
 
   if (draw.isExpired === true) return true;
 
-  if (typeof draw.remainingMs === 'number') {
-    return draw.remainingMs <= 0;
-  }
+  if (typeof draw.remainingMs === 'number' && draw.remainingMs <= 0) return true;
 
+  // The list may be hours old when there is no internet, so the clock decides too.
   const closesAt = getDrawClosesAt(draw);
-  if (closesAt != null) return closesAt <= Date.now();
-
-  return false;
+  return closesAt != null && closesAt <= Date.now();
 };
 
 // Sell Department: only active and non-expired draws are selectable.

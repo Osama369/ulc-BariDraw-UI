@@ -35,7 +35,7 @@ const Login = () => {
       localStorage.setItem("token", response.data.token);
       navigate("/");
     } catch (error) {
-      setMessage(error.response?.data?.error || "Invalid credentials");
+      setMessage(error.response ? error.response.data?.error || "Invalid credentials" : "No connection to the server. Check your internet and try again.");
     } finally {
       setSubmitting(false);
     }

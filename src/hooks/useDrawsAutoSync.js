@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
+import { useOnline } from '../utils/connection';
+
+// The last list the server sent, to open the app without internet.
+const DRAWS_KEY = 'pbts-draws';
+const rememberDraws = (draws) => { try { localStorage.setItem(DRAWS_KEY, JSON.stringify(draws)); } catch { /* only a copy */ } };
+const rememberedDraws = () => { try { return JSON.parse(localStorage.getItem(DRAWS_KEY)) || []; } catch { return []; } };
 
 const normalizeAuthToken = (raw) => {
   if (raw == null) return null;
@@ -47,6 +53,7 @@ export const useDrawsAutoSync = ({
 
   const signatureRef = useRef('');
   const initializedRef = useRef(false);
+  const online = useOnline();
   const tokenCandidatesRef = useRef(tokenCandidates);
 
   const tokenKey = (tokenCandidates || [])
@@ -73,25 +80,32 @@ export const useDrawsAutoSync = ({
       setLoadingDraws(true);
     }
 
-    try {
-      const res = await axios.get('/api/v1/draws', {
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
-
-      const allDraws = res.data.draws || res.data || [];
+    const show = (allDraws) => {
       const filtered = typeof filterFn === 'function' ? allDraws.filter(filterFn) : allDraws;
       const nextSignature = buildDrawSignature(filtered);
-
       if (nextSignature !== signatureRef.current) {
         signatureRef.current = nextSignature;
         setDraws(filtered);
       }
+    };
+
+    try {
+      const res = await axios.get('/api/v1/draws', {
+        headers: { Authorization: `Bearer ${authToken}` },
+        timeout: rememberedDraws().length ? 10000 : 0,
+      });
+
+      const allDraws = res.data.draws || res.data || [];
+      rememberDraws(allDraws);
+      show(allDraws);
 
       initializedRef.current = true;
     } catch (err) {
       // A slow or failed poll must not empty the draw list (that would drop the
       // selected draw mid-entry). Only clear it before the first successful load.
-      if (!initializedRef.current && signatureRef.current !== '__FETCH_ERROR__') {
+      if (!initializedRef.current && !err.response && rememberedDraws().length) {
+        show(rememberedDraws());
+      } else if (!initializedRef.current && signatureRef.current !== '__FETCH_ERROR__') {
         signatureRef.current = '__FETCH_ERROR__';
         setDraws([]);
       }
@@ -124,6 +138,12 @@ export const useDrawsAutoSync = ({
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [enabled, fetchDraws, pollMs, tokenKey]);
+
+  const wasOnlineRef = useRef(online);
+  useEffect(() => {
+    if (online && !wasOnlineRef.current) fetchDraws({ silent: true });
+    wasOnlineRef.current = online;
+  }, [online]);
 
   return {
     draws,

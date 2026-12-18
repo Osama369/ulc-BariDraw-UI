@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { FaChevronDown, FaRegUser } from 'react-icons/fa';
 import { getDrawClosesAt, isDrawVisibleForSell } from '../../utils/drawVisibility';
 import { useInstallApp } from '../../hooks/useInstallApp';
+import { currentUserId, totalOf, useUnsaved } from '../../utils/unsavedEntries';
 import BottomSheet from './BottomSheet';
 import InstallSheet from './InstallSheet';
 
@@ -83,7 +84,8 @@ const DrawSheet = ({ draws, selected, onSelect, onClose }) => {
 const MobileHeader = ({ draws, draw, onSelectDraw, drawSheetOpen, setDrawSheetOpen, user, onLogout }) => {
   const [sheet, setSheet] = useState(null); // 'account' | 'install'
   const { isInstalled } = useInstallApp();
-  const balance = Number(user?.balance);
+  const unsaved = useUnsaved(currentUserId()).filter((r) => r.waiting && !r.error);
+  const balance = Number(user?.balance) - totalOf(unsaved); // what is left once they are saved
 
   return (
     <header className="flex shrink-0 items-center gap-2 bg-gray-800 py-2 pl-3 pr-1.5 phone-safe-top">
