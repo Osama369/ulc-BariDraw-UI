@@ -33,6 +33,7 @@ import CompactHeader from './CompactHeader';
 import TotalSaleReport from './TotalSaleReport';
 import Emails from './Emails';
 import SearchBundle from './SearchBundle';
+import WelcomePopup from './WelcomePopup';
 const Layout = () => {
   // Hooks to manage states of the variables
   // State for ledger selection, date, and draw time
@@ -81,6 +82,9 @@ const handleLogout = (navigate) => {
 
   return (
     <div className="flex h-screen min-h-[500px] bg-gray-900 text-gray-100 overflow-hidden">
+
+    {/* Welcome window, shown once when the app opens */}
+    <WelcomePopup />
 
     {/* Sidebar */}
     {sidebarVisible && (

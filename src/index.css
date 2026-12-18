@@ -43,3 +43,25 @@ body {
   background: rgba(148, 163, 184, 0.55);
 }
 
+
+/* Welcome popup (WelcomePopup.jsx) */
+@keyframes welcome-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes welcome-pop-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.95); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes welcome-dice-roll {
+  0% { transform: rotate(0deg) scale(1); }
+  40% { transform: rotate(360deg) scale(1.15); }
+  60%, 100% { transform: rotate(360deg) scale(1); }
+}
+@keyframes welcome-timer-shrink { from { width: 100%; } to { width: 0%; } }
+
+.welcome-fade { animation: welcome-fade-in 200ms ease-out; }
+.welcome-pop { animation: welcome-pop-in 250ms ease-out; }
+.welcome-dice { animation: welcome-dice-roll 1.6s ease-in-out infinite; }
+.welcome-timer { width: 0%; animation-name: welcome-timer-shrink; animation-timing-function: linear; }
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-fade, .welcome-pop, .welcome-dice { animation: none; }
+}
