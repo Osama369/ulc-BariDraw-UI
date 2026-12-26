@@ -5,11 +5,13 @@ import { FaEdit, FaTrash } from 'react-icons/fa';
 import { FiRefreshCw } from 'react-icons/fi';
 import EditEntryDialog from './EditEntryDialog';
 
-// Distributor Sell Department, two tables for the chosen draw:
+// Distributor Sell Department, three tables for the chosen draw:
 // - green "Sale entries": every entry in its clients' accounts: punched by the
 //   client, by an operator for the client, or imported from a party DBF file.
+// - blue "Demand": the within-limit part kept by the distributor, saved by
+//   Create Email in Purchase Department (gone again when that email is deleted).
 // - red "Overlimit": the entries sent out in emails made in Purchase Department.
-// Both refresh every few seconds while the page is open. While the draw is open the
+// All refresh every few seconds while the page is open. While the draw is open the
 // distributor can edit or delete any sale entry; the change lands in the client's
 // account and balance (refund, or the extra charged).
 
@@ -30,6 +32,7 @@ const headers = (token) => ({ Authorization: `Bearer ${token}` });
 const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], onSummary }) => {
     const [docs, setDocs] = useState([]);
     const [emails, setEmails] = useState([]);
+    const [demandDocs, setDemandDocs] = useState([]);
     const [loading, setLoading] = useState(false);
     const [loaded, setLoaded] = useState(false);
     const [updatedAt, setUpdatedAt] = useState(null);
@@ -40,6 +43,7 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
     const [fresh, setFresh] = useState(() => new Set());
     const [saleLimit, setSaleLimit] = useState(PAGE);
     const [overLimit, setOverLimit] = useState(PAGE);
+    const [demandLimit, setDemandLimit] = useState(PAGE);
     const [confirm, setConfirm] = useState(null); // { title, rows, run }
     const [editing, setEditing] = useState(null); // a sale row
     const [busy, setBusy] = useState(false);
@@ -51,20 +55,22 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
     const closed = isDrawClosed(selectedDraw);
 
     const load = useCallback(async ({ quiet = false } = {}) => {
-        if (!drawId) { setDocs([]); setEmails([]); return; }
+        if (!drawId) { setDocs([]); setEmails([]); setDemandDocs([]); return; }
         if (quiet && inFlight.current) return;
         const mine = ++seq.current;
         inFlight.current = true;
         if (!quiet) setLoading(true);
         try {
-            const [sale, mail] = await Promise.allSettled([
+            const [sale, mail, demand] = await Promise.allSettled([
                 axios.get('/api/v1/data/get-combined-voucher-data', { params: { drawId, category: 'general' }, headers: headers(token) }),
                 axios.get('/api/v1/archives', { params: { drawId }, headers: headers(token) }),
+                axios.get('/api/v1/data/get-combined-voucher-data', { params: { drawId, category: 'demand' }, headers: headers(token) }),
             ]);
             if (mine !== seq.current) return;
             if (sale.status === 'rejected') throw sale.reason;
             setDocs(Array.isArray(sale.value.data?.data) ? sale.value.data.data.filter(Boolean) : []);
             if (mail.status === 'fulfilled') setEmails(Array.isArray(mail.value.data?.archives) ? mail.value.data.archives : []);
+            if (demand.status === 'fulfilled') setDemandDocs(Array.isArray(demand.value.data?.data) ? demand.value.data.data.filter(Boolean) : []);
             setUpdatedAt(new Date());
             setFailed(false);
             setLoaded(true);
@@ -78,8 +84,8 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
     }, [drawId, token]);
 
     useEffect(() => {
-        setDocs([]); setEmails([]); setSelected(new Set()); setFresh(new Set()); setLoaded(false);
-        known.current = null; setSaleLimit(PAGE); setOverLimit(PAGE);
+        setDocs([]); setEmails([]); setDemandDocs([]); setSelected(new Set()); setFresh(new Set()); setLoaded(false);
+        known.current = null; setSaleLimit(PAGE); setOverLimit(PAGE); setDemandLimit(PAGE);
         load();
     }, [load]);
 
@@ -152,17 +158,45 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
         return rows;
     }, [emails, partyId, partyName]);
 
+    // Demand saved by Create Email, per party and prize type.
+    const demandRows = useMemo(() => {
+        const partyIds = new Set(parties.map((p) => String(p._id)));
+        const rows = [];
+        [...demandDocs]
+            .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
+            .forEach((doc) => {
+                const user = doc.userId && typeof doc.userId === 'object' ? doc.userId : null;
+                const pid = String(user?._id || doc.userId || '');
+                if (!partyIds.has(pid) || (partyId !== 'all' && pid !== partyId)) return;
+                (doc.data || []).forEach((it, i) => {
+                    const f = Number(it.firstPrice) || 0;
+                    const sv = Number(it.secondPrice) || 0;
+                    if (f + sv <= 0) return;
+                    rows.push({
+                        id: `d:${doc._id}:${it._id || i}:${f}:${sv}`,
+                        no: it.uniqueId,
+                        f,
+                        s: sv,
+                        party: partyName.get(pid) || user?.username || 'Party',
+                        type: doc.prizeType,
+                        time: doc.updatedAt || doc.createdAt,
+                    });
+                });
+            });
+        return rows;
+    }, [demandDocs, parties, partyId, partyName]);
+
     // Rows that arrived since the last refresh light up for a moment.
     useEffect(() => {
         if (!loaded) return undefined;
-        const ids = new Set([...saleRows.map((r) => r.id), ...overRows.map((r) => r.id)]);
+        const ids = new Set([...saleRows.map((r) => r.id), ...demandRows.map((r) => r.id), ...overRows.map((r) => r.id)]);
         if (known.current) {
             const added = [...ids].filter((id) => !known.current.has(id));
             if (added.length) setFresh(new Set(added));
         }
         known.current = ids;
         return undefined;
-    }, [saleRows, overRows, loaded]);
+    }, [saleRows, demandRows, overRows, loaded]);
     useEffect(() => {
         if (!fresh.size) return undefined;
         const t = setTimeout(() => setFresh(new Set()), 4000);
@@ -176,6 +210,7 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
     };
     const saleTotals = useMemo(() => sumOf(shownSale), [shownSale]);
     const overTotals = useMemo(() => sumOf(overRows), [overRows]);
+    const demandTotals = useMemo(() => sumOf(demandRows), [demandRows]);
 
     useEffect(() => { onSummary?.(saleTotals); }, [saleTotals, onSummary]);
     useEffect(() => () => onSummary?.(null), [onSummary]);
@@ -237,10 +272,10 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
     };
 
     // Spreadsheet look: a line around every cell, tinted header, striped rows.
-    const cell = 'border border-gray-600 px-3 py-2 align-middle';
+    const cell = 'border border-gray-600 px-2.5 py-2 align-middle';
     const num = `${cell} text-right tabular-nums`;
-    const th = 'sticky top-0 z-[1] border border-gray-600 px-3 py-2 text-[12.5px] font-bold uppercase tracking-wider';
-    const head = { green: 'bg-emerald-950 text-emerald-200', red: 'bg-rose-950 text-rose-200' };
+    const th = 'sticky top-0 z-[1] border border-gray-600 px-2.5 py-2 text-[12.5px] font-bold uppercase tracking-wider';
+    const head = { green: 'bg-emerald-950 text-emerald-200', blue: 'bg-sky-950 text-sky-200', red: 'bg-rose-950 text-rose-200' };
     const stripe = (i) => (i % 2 ? 'bg-gray-900/40' : 'bg-gray-800');
     const showClient = clientId === 'all';
     const canSelect = selectable.length > 0;
@@ -269,9 +304,14 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
         </button>
     ) : null);
 
+    const tones = {
+        green: ['bg-emerald-900/40 border-emerald-700/70', 'text-emerald-300'],
+        blue: ['bg-sky-900/40 border-sky-700/70', 'text-sky-300'],
+        red: ['bg-rose-900/40 border-rose-700/70', 'text-rose-300'],
+    };
     const panelHead = (tone, title, totals, note) => (
-        <div className={`flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2 border-b ${tone === 'green' ? 'bg-emerald-900/40 border-emerald-700/70' : 'bg-rose-900/40 border-rose-700/70'}`}>
-            <h3 className={`text-[15px] font-bold ${tone === 'green' ? 'text-emerald-300' : 'text-rose-300'}`}>{title}</h3>
+        <div className={`flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2 border-b ${tones[tone][0]}`}>
+            <h3 className={`text-[15px] font-bold ${tones[tone][1]}`}>{title}</h3>
             <span className="text-[13px] text-gray-300 tabular-nums">{fmt(totals.recordCount)} entries · Total <b className="text-white">{fmt(totals.grandTotal)}</b></span>
             {note && <span className="text-[12px] text-gray-400">{note}</span>}
         </div>
@@ -328,7 +368,7 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
                     {empty('Select a draw', 'Your clients\' entries and your overlimit emails for that draw will show here.')}
                 </div>
             ) : (
-                <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[3fr_2fr] gap-2">
+                <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,10fr)_minmax(0,7fr)_minmax(0,8fr)] gap-2">
                     {/* Green: sale entries */}
                     <section aria-label="Sale entries" className="min-h-[240px] flex flex-col bg-gray-800 border border-emerald-700/70 rounded-lg overflow-hidden">
                         {panelHead('green', 'Sale entries', saleTotals, partyId !== 'all' ? 'Only this party\'s DBF entries' : null)}
@@ -365,7 +405,7 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
                                                         <input type="checkbox" aria-label={`Select ${r.no}`} checked={selected.has(r.id)} onChange={() => toggle(r.id)} className="w-4 h-4 align-middle" />
                                                     </td>
                                                 )}
-                                                {showClient && <td className={`${cell} max-w-[160px] truncate`}>{r.client}</td>}
+                                                {showClient && <td className={`${cell} max-w-[150px] truncate`}>{r.client}</td>}
                                                 <td className={`${cell} font-semibold tabular-nums`}>{r.no}</td>
                                                 <td className={num}>{fmt(r.f)}</td>
                                                 <td className={num}>{fmt(r.s)}</td>
@@ -389,6 +429,36 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
                     </section>
 
                     {/* Red: overlimit sent in emails */}
+                    <section aria-label="Demand entries" className="min-h-[240px] flex flex-col bg-gray-800 border border-sky-700/70 rounded-lg overflow-hidden">
+                        {panelHead('blue', 'Demand (limit)', demandTotals, clientId !== 'all' ? 'For all clients' : null)}
+                        {!loaded ? skeleton : demandRows.length === 0 ? empty('No demand yet',
+                            demandDocs.length ? 'No demand for this party.' : 'When you Create Email in Purchase Department, the within-limit part shows here.') : (
+                            <div className="flex-1 min-h-0 overflow-auto">
+                                <table className="w-full border-collapse text-[15px]">
+                                    <thead>
+                                        <tr>
+                                            <th className={`${th} ${head.blue} text-left`}>Bundle</th>
+                                            <th className={`${th} ${head.blue} text-right`}>1st</th>
+                                            <th className={`${th} ${head.blue} text-right`}>2nd</th>
+                                            <th className={`${th} ${head.blue} text-left`}>Party</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {demandRows.slice(0, demandLimit).map((r, i) => (
+                                            <tr key={r.id} title={timeText(r.time)} className={`transition-colors duration-700 ${fresh.has(r.id) ? 'bg-sky-500/25' : `${stripe(i)} hover:bg-gray-700/50`}`}>
+                                                <td className={`${cell} font-semibold tabular-nums`}>{r.no}</td>
+                                                <td className={num}>{fmt(r.f)}</td>
+                                                <td className={num}>{fmt(r.s)}</td>
+                                                <td className={`${cell} py-1.5 leading-tight`}><span className="block break-words">{r.party}</span>{r.type && <span className="block text-[12px] text-gray-400">{r.type}</span>}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                                {more(demandLimit, demandRows.length, setDemandLimit)}
+                            </div>
+                        )}
+                    </section>
+
                     <section aria-label="Overlimit entries" className="min-h-[240px] flex flex-col bg-gray-800 border border-rose-700/70 rounded-lg overflow-hidden">
                         {panelHead('red', 'Overlimit (emails)', overTotals, clientId !== 'all' ? 'For all clients' : null)}
                         {!loaded ? skeleton : overRows.length === 0 ? empty('No overlimit emails yet',
@@ -409,7 +479,7 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
                                                 <td className={`${cell} font-semibold tabular-nums`}>{r.no}</td>
                                                 <td className={num}>{fmt(r.f)}</td>
                                                 <td className={num}>{fmt(r.s)}</td>
-                                                <td className={`${cell} max-w-[160px] truncate`}>{r.party}{r.type ? ` · ${r.type}` : ''}</td>
+                                                <td className={`${cell} py-1.5 leading-tight`}><span className="block break-words">{r.party}</span>{r.type && <span className="block text-[12px] text-gray-400">{r.type}</span>}</td>
                                             </tr>
                                         ))}
                                     </tbody>

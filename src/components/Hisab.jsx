@@ -8,7 +8,8 @@ import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
 
 // Purchase Department: split the dealer's combined sale for one draw into
 // demand (kept, up to the limits) and overlimit (sent to a party by email).
-// Flow: 1) Analyze  2) Save Demand  3) Create Email (only after demand is saved).
+// Flow: 1) Analyze  2) Create Email: saves the demand and makes the email in one go
+// (only "Save Demand" when nothing is over the limit).
 
 const PRIZE_TYPES = ['Hinsa', 'Akra', 'Tandola', 'Pangora', 'All'];
 const DBF_MODES = ['Mohsin', 'RLC'];
@@ -290,32 +291,36 @@ const Hisab = () => {
 
     const ready = !!result && !stale && !analyzing;
     const isAll = prizeType === 'All';
-    const canSave = ready && !isAll && !drawClosed && !demandSaved && rows.length > 0;
-    const canEmail = ready && !isAll && !drawClosed && demandSaved && overRows.length > 0;
+    const open = ready && !isAll && !drawClosed && !demandSaved;
+    const canEmail = open && overRows.length > 0;
+    const canSave = open && overRows.length === 0 && rows.length > 0; // nothing to email: demand only
 
     let emailNote = '';
-    if (ready && !isAll && !drawClosed) {
-        if (!demandSaved) emailNote = 'Save demand first, so these numbers are not emailed twice.';
-        else if (overRows.length === 0) emailNote = 'No new overlimit. Nothing to email.';
+    if (ready && !isAll && !drawClosed && !demandSaved && overRows.length === 0 && rows.length > 0) {
+        emailNote = 'Nothing is over the limit, so there is no email. Save Demand keeps it with you.';
     }
 
+    const demandPayload = () => {
+        const zeroLimits = result.l1 === 0 && result.l2 === 0;
+        return {
+            drawId: selectedDraw._id,
+            partyId: selectedParty._id,
+            prizeType,
+            replace: true,
+            forceProtected: false,
+            records: rows
+                .filter((r) => zeroLimits || r.df > 0 || r.ds > 0)
+                .map((r) => ({ uniqueId: r.no, firstPrice: r.df, secondPrice: r.ds })),
+            overlimit: overRows.map((r) => ({ uniqueId: r.no, firstPrice: r.of, secondPrice: r.os })),
+            combined: rows.map((r) => ({ uniqueId: r.no, firstPrice: r.f, secondPrice: r.s })),
+        };
+    };
+
+    // Only when nothing is over the limit (no email to make).
     const saveDemand = async () => {
         setWorking(true);
         try {
-            const zeroLimits = result.l1 === 0 && result.l2 === 0;
-            const payload = {
-                drawId: selectedDraw._id,
-                partyId: selectedParty._id,
-                prizeType,
-                replace: true,
-                forceProtected: false,
-                records: rows
-                    .filter((r) => zeroLimits || r.df > 0 || r.ds > 0)
-                    .map((r) => ({ uniqueId: r.no, firstPrice: r.df, secondPrice: r.ds })),
-                overlimit: overRows.map((r) => ({ uniqueId: r.no, firstPrice: r.of, secondPrice: r.os })),
-                combined: rows.map((r) => ({ uniqueId: r.no, firstPrice: r.f, secondPrice: r.s })),
-            };
-            await axios.post('/api/v1/data/save-demand', payload, { headers: { Authorization: `Bearer ${token}` } });
+            await axios.post('/api/v1/data/save-demand', demandPayload(), { headers: { Authorization: `Bearer ${token}` } });
             setDemandSaved(true);
             setModal(null);
             toast.success(`Demand saved for ${selectedParty.username} · ${prizeType}`);
@@ -363,9 +368,19 @@ const Hisab = () => {
         }
     };
 
+    // One button: save the demand, then make the email. If the email fails after the
+    // demand was saved, pressing again saves the same demand again (it replaces) and
+    // makes the email.
     const createEmail = async () => {
         setWorking(true);
         try {
+            try {
+                await axios.post('/api/v1/data/save-demand', demandPayload(), { headers: { Authorization: `Bearer ${token}` } });
+            } catch (err) {
+                console.error('Save demand failed', err);
+                toast.error(err?.response?.data?.error || 'Could not save demand, so no email was made. Try again.');
+                return;
+            }
             const payload = {
                 drawId: selectedDraw._id,
                 partyId: selectedParty._id,
@@ -386,15 +401,14 @@ const Hisab = () => {
             setDemandSaved(true);
         } catch (err) {
             console.error('Create email failed', err);
-            toast.error(err?.response?.data?.error || 'Could not create the email. Try again.');
+            toast.error(`Demand saved, but the email was not made: ${err?.response?.data?.error || 'no answer from the server'}. Press Create Email again.`, { duration: 8000 });
         } finally {
             setWorking(false);
         }
     };
 
     const step1 = ready ? 'done' : 'now';
-    const step2 = demandSaved ? 'done' : (ready && !isAll ? 'now' : '');
-    const step3 = canEmail ? 'now' : '';
+    const step2 = demandSaved ? 'done' : (canEmail || canSave ? 'now' : '');
     const share = (v) => `${totals.sale ? (v / totals.sale) * 100 : 0}%`;
 
     const thBase = 'sticky z-[1] bg-gray-700 px-3 text-right text-[11px] font-semibold tracking-wide text-gray-300 whitespace-nowrap';
@@ -607,31 +621,33 @@ const Hisab = () => {
                                         {ready ? `Done with limits ${fmt(result.l1)} / ${fmt(result.l2)}.` : stale ? 'Limits changed. Press Analyze again.' : 'Enter limits and press Analyze.'}
                                     </p>
                                 </Step>
-                                <Step n={2} title="Save demand" state={step2}>
+                                <Step n={2} title="Create email" state={step2}>
                                     <p className="mb-2 text-[12.5px] text-gray-400">
-                                        {isAll ? '"All" is for viewing only. Pick one prize type to save.' : 'Keeps the within-limit amount with you.'}
+                                        {isAll
+                                            ? '"All" is for viewing only. Pick one prize type.'
+                                            : 'Saves the demand (within limit) and makes the ZIP (DBF inside) and invoice PDF for the party, then downloads both.'}
                                     </p>
-                                    <button
-                                        type="button"
-                                        disabled={!canSave || working}
-                                        onClick={() => setModal('save')}
-                                        className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-45"
-                                    >
-                                        <FiSave aria-hidden="true" />
-                                        {demandSaved ? 'Demand saved' : `Save Demand${ready ? ` · ${fmt(totals.demand)}` : ''}`}
-                                    </button>
-                                </Step>
-                                <Step n={3} title="Create email" state={step3}>
-                                    <p className="mb-2 text-[12.5px] text-gray-400">Makes the ZIP (DBF inside) and a separate invoice PDF for the party, then downloads both.</p>
-                                    <button
-                                        type="button"
-                                        disabled={!canEmail || working}
-                                        onClick={() => setModal('email')}
-                                        className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-green-600 px-4 py-2 font-semibold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-45"
-                                    >
-                                        <FiMail aria-hidden="true" />
-                                        {`Create Email${ready ? ` · ${fmt(totals.over)}` : ''}`}
-                                    </button>
+                                    {canSave ? (
+                                        <button
+                                            type="button"
+                                            disabled={working}
+                                            onClick={() => setModal('save')}
+                                            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-45"
+                                        >
+                                            <FiSave aria-hidden="true" />
+                                            {`Save Demand · ${fmt(totals.demand)}`}
+                                        </button>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            disabled={!canEmail || working}
+                                            onClick={() => setModal('email')}
+                                            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-green-600 px-4 py-2 font-semibold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-45"
+                                        >
+                                            <FiMail aria-hidden="true" />
+                                            {demandSaved ? 'Done: demand saved and email made' : `Create Email${ready ? ` · ${fmt(totals.over)}` : ''}`}
+                                        </button>
+                                    )}
                                     {drawClosed && <p className="mt-1.5 text-xs text-red-400">Draw is closed. Demand and emails can no longer change.</p>}
                                     {emailNote && <p className="mt-1.5 text-xs text-amber-400">{emailNote}</p>}
                                 </Step>
@@ -688,7 +704,7 @@ const Hisab = () => {
                         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
                             {(modal === 'save'
                                 ? [['Party', `${selectedParty.username}${selectedParty.partyCode ? ` (${selectedParty.partyCode})` : ''}`], ['Prize type', prizeType], ['Limits', `${fmt(result.l1)} / ${fmt(result.l2)}`], ['Demand total', fmt(totals.demand)]]
-                                : [['Party', `${selectedParty.username}${selectedParty.partyCode ? ` (${selectedParty.partyCode})` : ''}`], ['Prize type', prizeType], ['Numbers', overRows.length], ['Overlimit total', fmt(totals.over)], ['DBF format', dbfMode]]
+                                : [['Party', `${selectedParty.username}${selectedParty.partyCode ? ` (${selectedParty.partyCode})` : ''}`], ['Prize type', prizeType], ['Limits', `${fmt(result.l1)} / ${fmt(result.l2)}`], ['Demand (kept)', fmt(totals.demand)], ['Overlimit numbers', overRows.length], ['Overlimit (email)', fmt(totals.over)], ['DBF format', dbfMode]]
                             ).map(([k, v]) => (
                                 <React.Fragment key={k}>
                                     <dt className="text-gray-400">{k}</dt>
@@ -698,8 +714,8 @@ const Hisab = () => {
                         </dl>
                         <p className="rounded-lg bg-amber-400/10 px-3 py-2 text-[12.5px] text-amber-300">
                             {modal === 'save'
-                                ? 'This replaces the saved demand for this party and prize type. Emailed numbers stay as they are.'
-                                : 'These overlimit amounts will be locked and will not appear in the next email.'}
+                                ? 'Nothing is over the limit. This saves the demand for this party and prize type.'
+                                : 'The demand is saved and the email is made together. Overlimit amounts are locked and will not appear in the next email. Deleting this email later puts both back in sale.'}
                         </p>
                         <div className="flex justify-end gap-2">
                             <button type="button" disabled={working} onClick={() => setModal(null)} className="rounded-lg border border-gray-600 px-4 py-2 font-semibold hover:bg-gray-700 disabled:opacity-50">Cancel</button>
@@ -710,7 +726,7 @@ const Hisab = () => {
                                 onClick={modal === 'save' ? saveDemand : createEmail}
                                 className={`inline-flex min-w-[150px] items-center justify-center gap-2 rounded-lg px-4 py-2 font-semibold text-white disabled:opacity-70 ${modal === 'save' ? 'bg-blue-600 hover:bg-blue-700' : 'bg-green-600 hover:bg-green-700'}`}
                             >
-                                {working ? <><Spinner />Working…</> : modal === 'save' ? 'Save demand' : 'Create and download'}
+                                {working ? <><Spinner />Working…</> : modal === 'save' ? 'Save demand' : 'Save demand and create email'}
                             </button>
                         </div>
                     </div>

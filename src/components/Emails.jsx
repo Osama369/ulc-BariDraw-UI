@@ -203,7 +203,7 @@ const Emails = () => {
         ['Numbers', archive.recordCount || 0],
         ['Total', total.toLocaleString('en-PK')],
       ],
-      warn: 'The ZIP and invoice are removed. These overlimit amounts unlock and will show again in Purchase Department on the next Analyze.',
+      warn: 'The ZIP and invoice are removed. Its overlimit and the demand saved with it go back to sale, and show again in Purchase Department on the next Analyze.',
       okLabel: 'Delete email',
       onConfirm: () => deleteArchiveNow(archive._id),
     });
