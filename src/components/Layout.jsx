@@ -43,6 +43,8 @@ import { useIsPhone, isPhoneNow } from '../hooks/useIsPhone';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
 import { isDrawVisibleForHistory, isDrawVisibleForSell } from '../utils/drawVisibility';
 import { setUser } from '../redux/features/userSlice';
+import { isOperator, operatorClient } from '../utils/operator';
+import { OperatorBar, OperatorClientPicker } from './OperatorClientPicker';
 const Layout = () => {
   // Hooks to manage states of the variables
   // State for ledger selection, date, and draw time
@@ -129,6 +131,10 @@ const handleLogout = (navigate) => {
   const phoneLogout = () => {
     if (handleLogout(navigate)) dispatch(setUser(null));
   };
+
+  // An operator first chooses the client it punches entries for.
+  const operator = isOperator();
+  if (operator && !operatorClient()) return <OperatorClientPicker onLogout={phoneLogout} />;
 
 
   return (
@@ -272,6 +278,7 @@ const handleLogout = (navigate) => {
 
     {/* Main Content Area */}
     <div className="flex-1 min-w-0 bg-gray-900 min-h-0 overflow-hidden flex flex-col">
+      {operator && <OperatorBar />}
       {phoneClient ? (
         <MobileHeader
           draws={phoneDraws}

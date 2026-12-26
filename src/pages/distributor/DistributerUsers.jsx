@@ -5,6 +5,7 @@ import { showLoading, hideLoading } from '../../redux/features/alertSlice';
 import toast from 'react-hot-toast';
 import { FaEdit, FaTrash, FaToggleOn, FaToggleOff, FaUserPlus } from 'react-icons/fa';
 import UserForm from '../../components/UserForm';
+import OperatorManager from '../../components/OperatorManager';
 
 const DistributerUsers = ({ onEditUser }) => {
   const [users, setUsers] = useState([]);
@@ -14,6 +15,7 @@ const DistributerUsers = ({ onEditUser }) => {
   const isMounted = useRef(true);
   const [showUserModal, setShowUserModal] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
+  const [addOperator, setAddOperator] = useState(0);
 
   const closeUserModal = () => {
     setShowUserModal(false);
@@ -182,6 +184,12 @@ const DistributerUsers = ({ onEditUser }) => {
             <FaUserPlus size={14} />
             Add Client
           </button>
+          <button
+            onClick={() => setAddOperator((n) => n + 1)}
+            className="px-4 py-2 bg-purple-700 text-white rounded hover:bg-purple-600"
+          >
+            Add Operator
+          </button>
           <button 
             onClick={fetchDistributorUsers}
             className="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600"
@@ -293,6 +301,8 @@ const DistributerUsers = ({ onEditUser }) => {
           </table>
         </div>
       )}
+
+      <OperatorManager addSignal={addOperator} />
 
       {showUserModal && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">

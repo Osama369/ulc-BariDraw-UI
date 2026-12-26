@@ -8,9 +8,25 @@ const CONTACT_EMAIL = 'eng.usamaqureshi@gmail.com';
 const SHOW_FOR_MS = 7000;
 
 // Small welcome window shown once when the app opens. It closes by itself
-// after 7 seconds, or with the X button / Escape key.
+// after 7 seconds, or with the X button / Escape key. Not shown again when an
+// operator switches client (the app reloads for that).
+export const SKIP_WELCOME = 'pbts-skip-welcome';
+// Once per page load: the layout can mount more than once while the app starts.
+let shown = (() => {
+  try {
+    const skip = !!sessionStorage.getItem(SKIP_WELCOME);
+    sessionStorage.removeItem(SKIP_WELCOME);
+    return skip;
+  } catch {
+    return false;
+  }
+})();
 const WelcomePopup = () => {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(() => {
+    if (shown) return false;
+    shown = true;
+    return true;
+  });
 
   useEffect(() => {
     if (!open) return undefined;

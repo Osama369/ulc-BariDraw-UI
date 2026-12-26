@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import axios from 'axios';
+import { isOperator, operatorClient } from './operator';
 
 // Entries the server has not confirmed yet. Each record is kept on this device from the
 // moment it is typed until its save is confirmed, so closing the app loses nothing.
@@ -201,7 +202,9 @@ export const saveUnsaved = async (userId) => {
 
 // ---- account
 
+// The account entries go into: the client an operator has chosen, else the logged-in user.
 export const currentUserId = () => {
+  if (isOperator()) return operatorClient()?._id || null;
   try { return JSON.parse(atob(localStorage.getItem('token').split('.')[1])).id || null; } catch { return null; }
 };
 

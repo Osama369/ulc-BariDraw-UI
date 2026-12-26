@@ -17,6 +17,8 @@ import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
 import { isDrawVisibleForSell, isDrawVisibleForHistory, formatDrawOptionLabel, getDrawClosesAt } from '../utils/drawVisibility';
 import { parseSmsText } from '../utils/smsParse';
 import MobileEntry from './mobile/MobileEntry';
+import EditEntryDialog from './EditEntryDialog';
+import { isOperator } from '../utils/operator';
 import { isOnline, useOnline } from '../utils/connection';
 import {
   addUnsaved, confirmSaved, countOf, currentUserId, entriesText, failureKind, isSavingUnsaved, listUnsaved, onEntriesSaved,
@@ -30,6 +32,7 @@ import {
   FaFileUpload,
   FaPrint,
   FaTrash,
+  FaEdit,
   FaCheckSquare,
   FaBook,
   FaCalculator,
@@ -133,6 +136,7 @@ const EntriesTable = React.memo(
     onDeleteRecord,
     onDeleteEntry,
     onDeleteUnsaved, // a record that is still only on this device
+    onEditEntry, // operators only: change one saved entry
     compact = false, // phone layout: narrow columns, bigger touch areas
     canDelete = true,
   }) {
@@ -225,7 +229,7 @@ const EntriesTable = React.memo(
         <col />
         <col className="w-20" />
         <col className="w-20" />
-        <col className="w-[86px]" />
+        <col className={onEditEntry ? 'w-[110px]' : 'w-[86px]'} />
       </colgroup>
     );
 
@@ -289,6 +293,20 @@ const EntriesTable = React.memo(
                   const canDeleteRecord = !!g.parentId;
                   const canDeleteEntry = !!entry?.objectId;
                   const waiting = !!entry?._waiting;
+                  const canEdit = !!onEditEntry && !waiting && canDeleteEntry && canDelete;
+                  const editButton = canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => onEditEntry(entry)}
+                      aria-label={`Edit ${entry.no}`}
+                      title="Edit entry"
+                      className={compact ? 'grid h-[39px] w-[34px] place-items-center' : 'mr-1.5 inline-flex items-center justify-center w-9 h-9 rounded-full bg-sky-200/90 text-sky-800 hover:bg-sky-200'}
+                    >
+                      {compact
+                        ? <span className="grid h-[30px] w-[30px] place-items-center rounded-full bg-sky-200 text-sm text-sky-800"><FaEdit aria-hidden="true" /></span>
+                        : <FaEdit aria-hidden="true" />}
+                    </button>
+                  );
                   const notSaved = waiting && (
                     <span className={`block truncate text-[11px] font-normal leading-tight ${entry._error ? 'text-red-300' : 'text-amber-300'}`}>
                       {entry._error || 'Not saved'}
@@ -330,19 +348,22 @@ const EntriesTable = React.memo(
                         <td className="p-0 text-right tabular-nums">{amount(entry.f)}</td>
                         <td className="p-0 text-right tabular-nums">{amount(entry.s)}</td>
                         <td className="p-0">
+                          <div className="flex items-center justify-center">
+                          {editButton}
                           {isFirstRow && (canDelete || waiting) && (
                             <button
                               type="button"
                               onClick={onDelete}
                               disabled={!waiting && !canDeleteRecord && !canDeleteEntry}
                               aria-label={g.rows.length > 1 ? `Delete these ${g.rows.length} entries` : `Delete ${entry.no}`}
-                              className="grid h-[39px] w-full place-items-center disabled:opacity-40"
+                              className={`grid h-[39px] ${editButton ? 'w-[34px]' : 'w-full'} place-items-center disabled:opacity-40`}
                             >
                               <span className="grid h-[30px] w-[30px] place-items-center rounded-full bg-rose-200 text-sm text-rose-700">
                                 <FaTrash aria-hidden="true" />
                               </span>
                             </button>
                           )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -366,7 +387,8 @@ const EntriesTable = React.memo(
                       <td className={`px-3 ${waiting ? 'py-0 leading-tight' : 'py-2.5'} font-semibold tabular-nums align-middle`}>{entry.no}{notSaved}</td>
                       <td className="px-3 py-2.5 tabular-nums align-middle">{entry.f}</td>
                       <td className="px-3 py-2.5 tabular-nums align-middle">{entry.s}</td>
-                      <td className="px-3 py-2.5 align-middle">
+                      <td className="px-3 py-2.5 align-middle whitespace-nowrap">
+                        {editButton}
                         {showActionInViewport ? (
                           <button
                             onClick={onDelete}
@@ -404,7 +426,8 @@ const EntriesTable = React.memo(
     prev.entries === next.entries &&
     prev.selectedEntries === next.selectedEntries &&
     prev.compact === next.compact &&
-    prev.canDelete === next.canDelete
+    prev.canDelete === next.canDelete &&
+    prev.onEditEntry === next.onEditEntry
 );
 
 // Hooks to manage states of the variables
@@ -549,6 +572,10 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
   userRef.current = userData?.user;
 
   // Show the balance the server returned, without reloading the profile.
+  const [editingEntry, setEditingEntry] = useState(null);
+  const editEntryRef = useRef(null);
+  const operatorMode = isOperator();
+  const openEditEntry = useCallback((entry) => editEntryRef.current?.(entry), []);
   const syncBalance = (newBalance) => {
     const current = userRef.current;
     if (current && typeof newBalance === 'number' && Number.isFinite(newBalance)) {
@@ -831,8 +858,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
           }
 
           // Decode token to get user ID
-          const decodedToken = JSON.parse(atob(token.split(".")[1]));
-          const userId = decodedToken.id;
+          const userId = currentUserId(); // an operator: the client it chose
           // console.log(userId);
 
           const response = await axios.get(`/api/v1/users/${userId}`, {
@@ -1101,7 +1127,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
   refreshFromServerRef.current = async () => {
     await getAndSetVoucherData({ background: true });
     try {
-      const id = JSON.parse(atob(String(token).split('.')[1] || '')).id;
+      const id = currentUserId();
       if (!id) return;
       const res = await axios.get(`/api/v1/users/${id}`, { headers: { Authorization: `Bearer ${token}` } });
       if (typeof res.data?.balance === 'number') syncBalance(res.data.balance);
@@ -4441,6 +4467,29 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
     return true;
   };
 
+  // Operators can change a saved entry of the client they chose (draw open, online).
+  editEntryRef.current = (entry) => {
+    if (!entry?.objectId) return;
+    if (isPastClosingTime()) return toast.error("Draw is closed. Entries cannot be changed.");
+    if (blockIfOffline()) return;
+    setEditingEntry({ id: entry.objectId, no: entry.no, f: entry.f, s: entry.s });
+  };
+  const onEditedEntry = (result) => {
+    const id = editingEntry?.id;
+    setEditingEntry(null);
+    dataVersionRef.current += 1;
+    syncBalance(result?.balance);
+    const e = result?.entry;
+    if (id && e) {
+      setSavedEntries((prev) => prev.map((row) => (row.objectId === id ? { ...row, no: e.uniqueId, f: e.firstPrice, s: e.secondPrice } : row)));
+    }
+    const d = Number(result?.delta) || 0;
+    toast.success(d > 0 ? `Entry changed. ${d.toLocaleString()} more taken.` : d < 0 ? `Entry changed. ${(-d).toLocaleString()} returned.` : "Entry changed.");
+  };
+  const editDialog = editingEntry && (
+    <EditEntryDialog entry={editingEntry} onClose={() => setEditingEntry(null)} onSaved={onEditedEntry} />
+  );
+
   {/* Main Content */ }
 
   if (phone) {
@@ -4496,7 +4545,9 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
           onDeleteRecord={handleDeleteRecord}
           onDeleteEntry={handleDeleteEntry}
           onDeleteUnsaved={handleDeleteUnsaved}
+          onEditEntry={operatorMode ? openEditEntry : undefined}
         />
+        {editDialog}
       </MobileEntry>
     );
   }
@@ -4714,7 +4765,9 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
                   onDeleteRecord={handleDeleteRecord}
                   onDeleteEntry={handleDeleteEntry}
                   onDeleteUnsaved={handleDeleteUnsaved}
+                  onEditEntry={operatorMode ? openEditEntry : undefined}
                 />
+                {editDialog}
               </div>
             </div>
 

@@ -5,6 +5,7 @@ import { FaUserShield, FaKey, FaEye, FaEyeSlash, FaDice } from "react-icons/fa";
 import { useIsPhone } from "../hooks/useIsPhone";
 import { useInstallApp } from "../hooks/useInstallApp";
 import InstallSheet from "../components/mobile/InstallSheet";
+import { forgetClient } from "../utils/operator";
 
 const Login = () => {
   const [dealerId, setDealerId] = useState("");
@@ -33,6 +34,7 @@ const Login = () => {
     try {
       const response = await axios.post("/api/v1/auth/user-login", loginData);
       localStorage.setItem("token", response.data.token);
+      forgetClient(); // an operator chooses its client after each login
       navigate("/");
     } catch (error) {
       setMessage(error.response ? error.response.data?.error || "Invalid credentials" : "No connection to the server. Check your internet and try again.");
