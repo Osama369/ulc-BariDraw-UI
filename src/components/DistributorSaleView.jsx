@@ -5,6 +5,18 @@ import { FaEdit, FaTrash } from 'react-icons/fa';
 import { FiRefreshCw } from 'react-icons/fi';
 import EditEntryDialog from './EditEntryDialog';
 
+// Prize type of a bundle number, the same rules as Purchase Department.
+const PRIZE_TYPES = ['Hinsa', 'Akra', 'Tandola', 'Pangora'];
+const prizeTypeOf = (number) => {
+    const n = String(number || '');
+    const plus = n.split('+').length - 1;
+    if (/^\d$/.test(n) || (plus === 1 && n.length === 2) || (plus === 2 && n.length === 3) || (plus === 3 && n.length === 4)) return 'Hinsa';
+    if (/^\d{2}$/.test(n) || (plus >= 1 && n.length === 3) || (plus === 2 && n.length === 4)) return 'Akra';
+    if (/^\d{3}$/.test(n) || (plus >= 1 && n.length === 4)) return 'Tandola';
+    if (/^\d{4}$/.test(n)) return 'Pangora';
+    return '';
+};
+
 // Distributor Sell Department, three tables for the chosen draw:
 // - green "Sale entries": every entry in its clients' accounts: punched by the
 //   client, by an operator for the client, or imported from a party DBF file.
@@ -39,6 +51,8 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
     const [failed, setFailed] = useState(false);
     const [clientId, setClientId] = useState('all');
     const [partyId, setPartyId] = useState('all');
+    const [prizeType, setPrizeType] = useState('all');
+    const typeOk = useCallback((r) => prizeType === 'all' || (r.type || prizeTypeOf(r.no)) === prizeType, [prizeType]);
     const [selected, setSelected] = useState(() => new Set());
     const [fresh, setFresh] = useState(() => new Set());
     const [saleLimit, setSaleLimit] = useState(PAGE);
@@ -137,7 +151,7 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
     }, [docs, clientIds, clientName]);
 
     const shownSale = useMemo(() => saleRows.filter((r) => (clientId === 'all' || r.clientId === clientId)
-        && (partyId === 'all' || (r.imported && r.partyId === partyId))), [saleRows, clientId, partyId]);
+        && (partyId === 'all' || (r.imported && r.partyId === partyId)) && typeOk(r)), [saleRows, clientId, partyId, typeOk]);
 
     // Entries sent in emails (Purchase Department -> Create Email), newest first.
     const overRows = useMemo(() => {
@@ -155,13 +169,16 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
                 file: a.fileName,
                 time: a.createdAt,
             })));
-        return rows;
-    }, [emails, partyId, partyName]);
+        return rows.filter(typeOk);
+    }, [emails, partyId, partyName, typeOk]);
 
     // Demand saved by Create Email, per party and prize type.
+    // One row per number: demand is saved per party, so a number emailed to two
+    // parties has two saved copies; the newest one is shown.
     const demandRows = useMemo(() => {
         const partyIds = new Set(parties.map((p) => String(p._id)));
         const rows = [];
+        const seen = new Set();
         [...demandDocs]
             .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
             .forEach((doc) => {
@@ -171,7 +188,9 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
                 (doc.data || []).forEach((it, i) => {
                     const f = Number(it.firstPrice) || 0;
                     const sv = Number(it.secondPrice) || 0;
-                    if (f + sv <= 0) return;
+                    const key = String(it.uniqueId ?? '').trim();
+                    if (f + sv <= 0 || seen.has(key)) return;
+                    seen.add(key);
                     rows.push({
                         id: `d:${doc._id}:${it._id || i}:${f}:${sv}`,
                         no: it.uniqueId,
@@ -183,8 +202,8 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
                     });
                 });
             });
-        return rows;
-    }, [demandDocs, parties, partyId, partyName]);
+        return rows.filter(typeOk);
+    }, [demandDocs, parties, partyId, partyName, typeOk]);
 
     // Rows that arrived since the last refresh light up for a moment.
     useEffect(() => {
@@ -329,10 +348,17 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
                     </select>
                 </div>
                 <div className="flex flex-col gap-1 min-w-[180px] flex-1 sm:flex-none">
-                    <label htmlFor="dsv-party" className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">Party DBF (optional)</label>
+                    <label htmlFor="dsv-party" className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">Party purchase DBF</label>
                     <select id="dsv-party" value={partyId} onChange={(e) => setPartyId(e.target.value)} className="bg-gray-700 border border-gray-600 rounded px-3 py-1.5">
-                        <option value="all">All entries</option>
+                        <option value="all">All parties</option>
                         {parties.map((p) => <option key={p._id} value={String(p._id)}>{p.username}{p.partyCode ? ` (${p.partyCode})` : ''}</option>)}
+                    </select>
+                </div>
+                <div className="flex flex-col gap-1 min-w-[150px] flex-1 sm:flex-none">
+                    <label htmlFor="dsv-type" className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">Prize type</label>
+                    <select id="dsv-type" value={prizeType} onChange={(e) => setPrizeType(e.target.value)} className="bg-gray-700 border border-gray-600 rounded px-3 py-1.5">
+                        <option value="all">All</option>
+                        {PRIZE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
                     </select>
                 </div>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -432,7 +458,7 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
                     <section aria-label="Demand entries" className="min-h-[240px] flex flex-col bg-gray-800 border border-sky-700/70 rounded-lg overflow-hidden">
                         {panelHead('blue', 'Demand (limit)', demandTotals, clientId !== 'all' ? 'For all clients' : null)}
                         {!loaded ? skeleton : demandRows.length === 0 ? empty('No demand yet',
-                            demandDocs.length ? 'No demand for this party.' : 'When you Create Email in Purchase Department, the within-limit part shows here.') : (
+                            demandDocs.length ? 'Nothing matches these filters.' : 'When you Create Email in Purchase Department, the within-limit part shows here.') : (
                             <div className="flex-1 min-h-0 overflow-auto">
                                 <table className="w-full border-collapse text-[15px]">
                                     <thead>
@@ -440,7 +466,6 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
                                             <th className={`${th} ${head.blue} text-left`}>Bundle</th>
                                             <th className={`${th} ${head.blue} text-right`}>1st</th>
                                             <th className={`${th} ${head.blue} text-right`}>2nd</th>
-                                            <th className={`${th} ${head.blue} text-left`}>Party</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -449,7 +474,6 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
                                                 <td className={`${cell} font-semibold tabular-nums`}>{r.no}</td>
                                                 <td className={num}>{fmt(r.f)}</td>
                                                 <td className={num}>{fmt(r.s)}</td>
-                                                <td className={`${cell} py-1.5 leading-tight`}><span className="block break-words">{r.party}</span>{r.type && <span className="block text-[12px] text-gray-400">{r.type}</span>}</td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -462,7 +486,7 @@ const DistributorSaleView = ({ selectedDraw, token, clients = [], parties = [], 
                     <section aria-label="Overlimit entries" className="min-h-[240px] flex flex-col bg-gray-800 border border-rose-700/70 rounded-lg overflow-hidden">
                         {panelHead('red', 'Overlimit (emails)', overTotals, clientId !== 'all' ? 'For all clients' : null)}
                         {!loaded ? skeleton : overRows.length === 0 ? empty('No overlimit emails yet',
-                            emails.length ? 'No emails for this party.' : 'When you Create Email in Purchase Department, its entries show here.') : (
+                            emails.length ? 'Nothing matches these filters.' : 'When you Create Email in Purchase Department, its entries show here.') : (
                             <div className="flex-1 min-h-0 overflow-auto">
                                 <table className="w-full border-collapse text-[15px]">
                                     <thead>
