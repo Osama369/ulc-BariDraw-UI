@@ -139,7 +139,10 @@ const EntriesTable = React.memo(
     onEditEntry, // operators only: change one saved entry
     compact = false, // phone layout: narrow columns, bigger touch areas
     canDelete = true,
+    canDeleteAny = true, // false for a client itself: only its distributor or operator deletes
   }) {
+    const showAction = canDeleteAny || !!onEditEntry;
+    const cols = showAction ? 5 : 4;
     const ROW_HEIGHT = compact ? 40 : 46;
     const OVERSCAN = 10;
     const scrollRef = useRef(null);
@@ -221,7 +224,7 @@ const EntriesTable = React.memo(
       : 'min-w-[620px] w-full table-fixed text-[17px] text-left';
     const colGroup = compact ? (
       <colgroup>
-        {['12%', '26%', '20.5%', '20.5%', '21%'].map((width, i) => <col key={i} style={{ width }} />)}
+        {(showAction ? ['12%', '26%', '20.5%', '20.5%', '21%'] : ['12%', '34%', '27%', '27%']).map((width, i) => <col key={i} style={{ width }} />)}
       </colgroup>
     ) : (
       <colgroup>
@@ -229,7 +232,7 @@ const EntriesTable = React.memo(
         <col />
         <col className="w-20" />
         <col className="w-20" />
-        <col className={onEditEntry ? 'w-[110px]' : 'w-[86px]'} />
+        {showAction && <col className={onEditEntry ? 'w-[110px]' : 'w-[86px]'} />}
       </colgroup>
     );
 
@@ -261,7 +264,7 @@ const EntriesTable = React.memo(
               <th className={compact ? "pl-1 text-sm" : "px-3 py-2"}>Bundle</th>
               <th className={compact ? "text-right text-sm" : "px-3 py-2"}>1st</th>
               <th className={compact ? "text-right text-sm" : "px-3 py-2"}>2nd</th>
-              <th className={compact ? "text-center text-sm" : "px-3 py-2"}>Action</th>
+              {showAction && <th className={compact ? "text-center text-sm" : "px-3 py-2"}>Action</th>}
             </tr>
           </thead>
         </table>
@@ -282,7 +285,7 @@ const EntriesTable = React.memo(
               <tbody>
                 {topPadding > 0 && (
                   <tr>
-                    <td colSpan={5} style={{ height: `${topPadding}px`, padding: 0, border: 'none' }} />
+                    <td colSpan={cols} style={{ height: `${topPadding}px`, padding: 0, border: 'none' }} />
                   </tr>
                 )}
 
@@ -347,10 +350,10 @@ const EntriesTable = React.memo(
                         <td className="p-0 pl-1 text-lg font-bold leading-tight tabular-nums">{entry.no}{notSaved}</td>
                         <td className="p-0 text-right tabular-nums">{amount(entry.f)}</td>
                         <td className="p-0 text-right tabular-nums">{amount(entry.s)}</td>
-                        <td className="p-0">
+                        {showAction && <td className="p-0">
                           <div className="flex items-center justify-center">
                           {editButton}
-                          {isFirstRow && (canDelete || waiting) && (
+                          {canDeleteAny && isFirstRow && (canDelete || waiting) && (
                             <button
                               type="button"
                               onClick={onDelete}
@@ -364,7 +367,7 @@ const EntriesTable = React.memo(
                             </button>
                           )}
                           </div>
-                        </td>
+                        </td>}
                       </tr>
                     );
                   }
@@ -387,9 +390,9 @@ const EntriesTable = React.memo(
                       <td className={`px-3 ${waiting ? 'py-0 leading-tight' : 'py-2.5'} font-semibold tabular-nums align-middle`}>{entry.no}{notSaved}</td>
                       <td className="px-3 py-2.5 tabular-nums align-middle">{entry.f}</td>
                       <td className="px-3 py-2.5 tabular-nums align-middle">{entry.s}</td>
-                      <td className="px-3 py-2.5 align-middle whitespace-nowrap">
+                      {showAction && <td className="px-3 py-2.5 align-middle whitespace-nowrap">
                         {editButton}
-                        {showActionInViewport ? (
+                        {canDeleteAny && showActionInViewport ? (
                           <button
                             onClick={onDelete}
                             className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-rose-200/90 text-rose-700 hover:bg-rose-200 disabled:opacity-60"
@@ -405,14 +408,14 @@ const EntriesTable = React.memo(
                             <FaTrash />
                           </button>
                         ) : null}
-                      </td>
+                      </td>}
                     </tr>
                   );
                 })}
 
                 {bottomPadding > 0 && (
                   <tr>
-                    <td colSpan={5} style={{ height: `${bottomPadding}px`, padding: 0, border: 'none' }} />
+                    <td colSpan={cols} style={{ height: `${bottomPadding}px`, padding: 0, border: 'none' }} />
                   </tr>
                 )}
               </tbody>
@@ -427,7 +430,8 @@ const EntriesTable = React.memo(
     prev.selectedEntries === next.selectedEntries &&
     prev.compact === next.compact &&
     prev.canDelete === next.canDelete &&
-    prev.onEditEntry === next.onEditEntry
+    prev.onEditEntry === next.onEditEntry &&
+    prev.canDeleteAny === next.canDeleteAny
 );
 
 // Hooks to manage states of the variables
@@ -575,6 +579,8 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
   const [editingEntry, setEditingEntry] = useState(null);
   const editEntryRef = useRef(null);
   const operatorMode = isOperator();
+  // A client punching for itself cannot delete entries (saved or still on the phone).
+  const clientItself = userData?.user?.role === 'user' && !operatorMode;
   const openEditEntry = useCallback((entry) => editEntryRef.current?.(entry), []);
   const syncBalance = (newBalance) => {
     const current = userRef.current;
@@ -1183,7 +1189,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
     }
   };
   const showSaved = (text, undo) => {
-    if (!phone || !undo) {
+    if (!phone || !undo || clientItself) {
       toast.success(text, { id: 'entry-save' });
       return;
     }
@@ -1208,6 +1214,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
     return true;
   };
   const handleDeleteUnsaved = async (recordId) => {
+    if (clientItself) return toast.error("Only your distributor or operator can delete entries.");
     const record = listUnsaved(userId).find((r) => r.id === recordId);
     if (!record || blockIfSavingUnsaved()) return;
     const ok = await askToDelete(`${entriesText(record.rows.length)} will be removed from this device: ${record.rows.slice(0, 8).map((r) => r.uniqueId).join(', ')}${record.rows.length > 8 ? ' and more' : ''}.`);
@@ -1217,6 +1224,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
   };
 
   const handleDeleteRecord = async (parentId) => {
+    if (clientItself) return toast.error("Only your distributor or operator can delete entries.");
     if (blockIfDrawClosed() || blockIfOffline()) return;
 
     // Ask for confirmation before deleting
@@ -1241,6 +1249,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
 
   // Delete multiple selected entries
   const handleDeleteSelected = async () => {
+    if (clientItself) return toast.error("Only your distributor or operator can delete entries.");
     const selectedKeys = new Set(selectedEntries);
     const localIds = entries.filter((e) => e._waiting && selectedKeys.has(e._tempId)).map((e) => e._tempId);
     if (localIds.length ? blockIfSavingUnsaved() : blockIfDrawClosed()) return;
@@ -1309,6 +1318,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
   };
 
   const handleDeleteEntry = async (entry) => {
+    if (clientItself) return toast.error("Only your distributor or operator can delete entries.");
     const entryId = entry?.objectId;
     if (!entryId) return;
     if (blockIfDrawClosed() || blockIfOffline()) return;
@@ -4520,7 +4530,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
           fmbAkr: handleAKR2Figure3Jaga,
           ringAkr: handleRingPlusAKR,
         }}
-        onDeleteSelected={handleDeleteSelected}
+        onDeleteSelected={clientItself ? undefined : handleDeleteSelected}
         onCopySelected={() => { handleCopySelected(); setSelectedEntries([]); }}
         onPaste={handlePasteCopied}
         sms={{
@@ -4546,6 +4556,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
           onDeleteEntry={handleDeleteEntry}
           onDeleteUnsaved={handleDeleteUnsaved}
           onEditEntry={operatorMode ? openEditEntry : undefined}
+          canDeleteAny={!clientItself}
         />
         {editDialog}
       </MobileEntry>
@@ -4717,6 +4728,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
             </div>
 
             <div className="ml-auto flex items-center gap-2">
+              {!clientItself && (
               <button
                 type="button"
                 onClick={handleDeleteSelected}
@@ -4724,6 +4736,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
               >
                 Delete
               </button>
+              )}
               <button
                 type="button"
                 onClick={handleCopySelected}
@@ -4766,6 +4779,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
                   onDeleteEntry={handleDeleteEntry}
                   onDeleteUnsaved={handleDeleteUnsaved}
                   onEditEntry={operatorMode ? openEditEntry : undefined}
+                  canDeleteAny={!clientItself}
                 />
                 {editDialog}
               </div>

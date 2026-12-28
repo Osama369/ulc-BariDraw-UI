@@ -7,6 +7,7 @@ import {
   countOf, currentUserId, entriesText, rememberUser, removeUnsaved, saveUnsaved, totalOf, useIsSaving, useUnsaved,
 } from '../utils/unsavedEntries';
 import BottomSheet from './mobile/BottomSheet';
+import { isOperator } from '../utils/operator';
 
 const REMIND_MINUTES = 30;
 
@@ -25,12 +26,12 @@ const DrawGroup = ({ records, saving, onRemove }) => {
       {refused.length > 0 && (
         <p className="mt-1 text-sm text-red-300">{entriesText(countOf(refused))} not accepted: {refused[refused.length - 1].error}</p>
       )}
-      {!asking && (
+      {onRemove && !asking && (
         <button type="button" disabled={saving} onClick={() => setAsking(true)} className="-ml-2 min-h-11 px-2 text-sm font-semibold text-gray-300 underline disabled:opacity-50">
           Remove these
         </button>
       )}
-      {asking && (
+      {onRemove && asking && (
         <div className="mt-2 flex gap-2">
           <button type="button" onClick={() => setAsking(false)} className="min-h-11 flex-1 rounded-lg border border-gray-600 font-semibold">Keep</button>
           <button type="button" disabled={saving} onClick={() => onRemove(records)} className="min-h-11 flex-1 rounded-lg bg-red-700 font-semibold text-white">Remove {entries}</button>
@@ -123,7 +124,7 @@ const UnsavedBar = () => {
                 key={drawId}
                 records={records.filter((r) => r.drawId === drawId)}
                 saving={saving}
-                onRemove={(list) => removeUnsaved(currentUserId(), list.map((r) => r.id))}
+                onRemove={user?.role === 'user' && !isOperator() ? undefined : (list) => removeUnsaved(currentUserId(), list.map((r) => r.id))}
               />
             ))}
           </ul>

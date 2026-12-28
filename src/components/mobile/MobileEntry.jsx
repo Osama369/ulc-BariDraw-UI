@@ -174,10 +174,12 @@ const MobileEntry = ({
         <span>Total <b className="text-purple-300">{fmt(summary.grandTotal)}</b></span>
       </div>
 
-      <div className="grid shrink-0 grid-cols-4 gap-1.5 px-2 pb-2">
-        <button type="button" onClick={onDeleteSelected} className={tool(selectedCount > 0 && !closed, 'bg-red-700')}>
-          Delete{selectedCount > 0 ? ` ${selectedCount}` : ''}
-        </button>
+      <div className={`grid shrink-0 ${onDeleteSelected ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5 px-2 pb-2`}>
+        {onDeleteSelected && (
+          <button type="button" onClick={onDeleteSelected} className={tool(selectedCount > 0 && !closed, 'bg-red-700')}>
+            Delete{selectedCount > 0 ? ` ${selectedCount}` : ''}
+          </button>
+        )}
         <button type="button" onClick={onCopySelected} className={tool(selectedCount > 0, 'bg-green-700')}>
           Copy{selectedCount > 0 ? ` ${selectedCount}` : ''}
         </button>
