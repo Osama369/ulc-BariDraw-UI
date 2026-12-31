@@ -4,7 +4,7 @@ import jsPDF from 'jspdf';
 import { useSelector } from 'react-redux';
 // import { toast } from 'react-toastify';
 import toast from 'react-hot-toast';
-import { isDrawVisibleForHistory, formatDrawOptionLabel } from '../utils/drawVisibility';
+import { isDrawOpen, formatDrawOptionLabel } from '../utils/drawVisibility';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
 import ChipGroup from './mobile/ChipGroup';
 
@@ -20,7 +20,7 @@ const Reports = ({ phone = null }) => {
   const [drawTime, setDrawTime] = useState('11 AM');
   const { draws: ownDraws } = useDrawsAutoSync({
     tokenCandidates: [token, localStorage.getItem('token'), localStorage.getItem('adminToken')],
-    filterFn: isDrawVisibleForHistory,
+    filterFn: isDrawOpen,
     pollMs: 30000,
     enabled: !phone,
   });

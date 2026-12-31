@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
 import { useSelector } from 'react-redux';
-import { isDrawVisibleForHistory, formatDrawOptionLabel } from '../utils/drawVisibility';
+import { isDrawOpen, formatDrawOptionLabel } from '../utils/drawVisibility';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
 
 const Emails = () => {
@@ -10,7 +10,6 @@ const Emails = () => {
   const token = userData?.token || localStorage.getItem('token') || localStorage.getItem('adminToken');
   const { draws } = useDrawsAutoSync({
     tokenCandidates: [token, localStorage.getItem('token'), localStorage.getItem('adminToken')],
-    filterFn: isDrawVisibleForHistory,
     pollMs: 30000,
   });
   const [parties, setParties] = useState([]);
@@ -56,7 +55,7 @@ const Emails = () => {
 
   useEffect(() => {
     if (!selectedDraw) return;
-    const exists = draws.some((d) => String(d._id) === String(selectedDraw));
+    const exists = draws.some((d) => isDrawOpen(d) && String(d._id) === String(selectedDraw));
     if (!exists) {
       setSelectedDraw('');
       toast('Selected draw changed. Please reselect draw.');
@@ -245,7 +244,7 @@ const Emails = () => {
           <label className="block text-sm">Select Draw</label>
           <select className="bg-gray-800 p-2 rounded w-full" value={selectedDraw} onChange={(e) => setSelectedDraw(e.target.value)}>
             <option value="">All draws</option>
-            {draws.map(d => (
+            {draws.filter(isDrawOpen).map(d => (
               <option key={d._id} value={d._id}>{formatDrawOptionLabel(d)}</option>
             ))}
           </select>

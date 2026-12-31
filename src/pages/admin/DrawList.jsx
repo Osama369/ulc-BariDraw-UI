@@ -40,6 +40,10 @@ const formatDateTime = (value) => (value
   ? new Date(value).toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
   : '');
 
+// Distributors that hold a closed draw open for their own accounts right now.
+const openDistributorReopens = (draw) =>
+  (draw.distributorReopens || []).filter((r) => new Date(r.until).getTime() > Date.now());
+
 const DrawList = () => {
   const [draws, setDraws] = useState([]);
   const [loadingLocal, setLoadingLocal] = useState(false);
@@ -449,13 +453,18 @@ const DrawList = () => {
                           Reopened until {formatDateTime(d.reopenUntil)}
                         </div>
                       )}
+                      {openDistributorReopens(d).map((r) => (
+                        <div key={r.reopenedAt} className="mt-1 rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                          {r.distributor?.username || 'A distributor'} reopened it for own accounts until {formatDateTime(r.until)}
+                        </div>
+                      ))}
                     </td>
                   <td className="px-4 py-2">{d.category === 'PAKISTAN' ? (d.city || '-') : '-'}</td>
                     <td className="px-4 py-2">{d.isActive ? 'Yes' : 'No'}</td>
                   <td className="px-4 py-2">
                     <button className="text-blue-600 mr-2" onClick={() => handleEdit(d)}>Edit</button>
-                    {!d.isExpired && !d.isReopened && (
-                      <button className="text-red-500 mr-2" onClick={() => expireNow(d._id)}>Expire Now</button>
+                    {((!d.isExpired && !d.isReopened) || (d.isExpired && openDistributorReopens(d).length > 0)) && (
+                      <button className="text-red-500 mr-2" onClick={() => expireNow(d._id)}>{d.isExpired ? 'Close for distributors' : 'Expire Now'}</button>
                     )}
                     {d.isExpired && (
                       <button className="text-emerald-700 font-semibold mr-2" onClick={() => openReopenBox(d)}>Reopen</button>

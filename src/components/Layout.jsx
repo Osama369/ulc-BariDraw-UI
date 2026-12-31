@@ -18,6 +18,7 @@ import Spinner from '../components/Spinner'
 import "jspdf-autotable";
 import {
   FaBook,
+  FaCalendarAlt,
   FaCalculator,
   FaInbox,
   FaDice,
@@ -36,12 +37,13 @@ import { confirmLogout } from '../utils/unsavedEntries';
 import TotalSaleReport from './TotalSaleReport';
 import Emails from './Emails';
 import SearchBundle from './SearchBundle';
+import DistributorDraws from './DistributorDraws';
 import WelcomePopup from './WelcomePopup';
 import MobileHeader from './mobile/MobileHeader';
 import MobileTabs from './mobile/MobileTabs';
 import { useIsPhone, isPhoneNow } from '../hooks/useIsPhone';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
-import { isDrawVisibleForHistory, isDrawVisibleForSell } from '../utils/drawVisibility';
+import { firstOpenDraw, isDrawOpen } from '../utils/drawVisibility';
 import { setUser } from '../redux/features/userSlice';
 import { isOperator, operatorClient } from '../utils/operator';
 import { OperatorBar, OperatorClientPicker } from './OperatorClientPicker';
@@ -106,18 +108,18 @@ const handleLogout = (navigate) => {
   const phoneClient = isPhone && !['distributor', 'admin'].includes(user?.role);
   const { draws: phoneDraws } = useDrawsAutoSync({
     tokenCandidates: [localStorage.getItem('token')],
-    filterFn: isDrawVisibleForHistory,
+    filterFn: isDrawOpen,
     enabled: phoneClient,
   });
   const [phoneDrawId, setPhoneDrawId] = useState(null);
   const [drawSheetOpen, setDrawSheetOpen] = useState(false);
   const phoneDraw = phoneDraws.find((d) => d._id === phoneDrawId) || null;
 
-  // With a single open draw there is nothing to choose.
+  // Start with the earliest open draw; the others are in the draw list.
   useEffect(() => {
     if (!phoneClient || phoneDrawId) return;
-    const open = phoneDraws.filter(isDrawVisibleForSell);
-    if (open.length === 1) setPhoneDrawId(open[0]._id);
+    const first = firstOpenDraw(phoneDraws);
+    if (first) setPhoneDrawId(first._id);
   }, [phoneClient, phoneDraws, phoneDrawId]);
 
   const onSellTab = activeTab === "Sell Department";
@@ -174,6 +176,18 @@ const handleLogout = (navigate) => {
           <FaInbox className="text-green-400" />
           Purchase Department
         </button> */}
+
+        <RoleBasedComponent requiredRoles={['distributor']}>
+          <button
+            onClick={() => openTab("draws")}
+            className={`flex items-center px-3 py-2.5 rounded-md gap-2 transition-colors ${
+              activeTab === "draws" ? "bg-gray-700" : "hover:bg-gray-700"
+            }`}
+          >
+            <FaCalendarAlt className="text-emerald-400" />
+            Draws
+          </button>
+        </RoleBasedComponent>
 
         {/* Distributor-only features */}
         <RoleBasedComponent requiredRoles={['distributor', 'admin']}>
@@ -319,6 +333,7 @@ const handleLogout = (navigate) => {
         {activeTab === "total-sale-report" && <div className="h-full overflow-y-auto"><TotalSaleReport phone={phone} /></div>}
         {activeTab === "search-bundle" && <div className="h-full overflow-y-auto"><SearchBundle phone={phone} /></div>}
         <RoleBasedComponent requiredRoles={["distributor"]}>
+          {activeTab === "draws" && <div className="h-full overflow-y-auto"><DistributorDraws /></div>}
           {activeTab === "emails" && <div className="h-full overflow-y-auto"><Emails /></div>}
         </RoleBasedComponent>
       </div>

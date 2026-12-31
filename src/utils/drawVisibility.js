@@ -19,15 +19,24 @@ export const isDrawExpired = (draw) => {
   return closesAt != null && closesAt <= Date.now();
 };
 
-// Sell Department: only active and non-expired draws are selectable.
-export const isDrawVisibleForSell = (draw) => {
-  return !!draw && !!draw.isActive && !isDrawExpired(draw);
+// Every draw dropdown: only draws that are open now. A closed draw comes back while it
+// is reopened, by the admin or by the distributor on its Draws page.
+export const isDrawOpen = (draw) => {
+  return !!draw && (!!draw.isActive || !!draw.ownReopenUntil) && !isDrawExpired(draw);
 };
 
-// History/report modules: include active draws and expired draws.
+// The draw the Sell screen starts with: the open one with the earliest date. A reopened
+// old draw comes last, so new sale does not land in it by mistake.
+export const firstOpenDraw = (draws) => {
+  const time = (d) => new Date(d.draw_date).getTime();
+  return draws.filter(isDrawOpen)
+    .sort((a, b) => Number(!!a.isReopened) - Number(!!b.isReopened) || time(a) - time(b))[0] || null;
+};
+
+// The distributor's Draws page: open and closed draws.
 // This hides only deactivated non-expired draws.
 export const isDrawVisibleForHistory = (draw) => {
-  return !!draw && (isDrawExpired(draw) || !!draw.isActive);
+  return !!draw && (isDrawExpired(draw) || isDrawOpen(draw));
 };
 
 export const formatDrawOptionLabel = (draw, { includeStatus = true } = {}) => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { FaChevronDown, FaRegUser } from 'react-icons/fa';
-import { getDrawClosesAt, isDrawVisibleForSell } from '../../utils/drawVisibility';
+import { getDrawClosesAt, isDrawOpen } from '../../utils/drawVisibility';
 import { useInstallApp } from '../../hooks/useInstallApp';
 import { currentUserId, totalOf, useUnsaved } from '../../utils/unsavedEntries';
 import BottomSheet from './BottomSheet';
@@ -48,8 +48,7 @@ const DrawLines = ({ draw }) => {
 };
 
 const DrawSheet = ({ draws, selected, onSelect, onClose }) => {
-  const open = draws.filter(isDrawVisibleForSell).reverse(); // server sends the latest first
-  const closed = draws.filter((d) => !isDrawVisibleForSell(d));
+  const open = draws.filter(isDrawOpen).reverse(); // server sends the latest first
   const section = (title, list) => list.length > 0 && (
     <div className="mb-4">
       <h3 className="mb-2 text-sm text-gray-400">{title}</h3>
@@ -74,8 +73,7 @@ const DrawSheet = ({ draws, selected, onSelect, onClose }) => {
   return (
     <BottomSheet title="Select draw" onClose={onClose}>
       {section('Open', open)}
-      {section('Closed', closed)}
-      {draws.length === 0 && <p className="py-6 text-center text-gray-400">No draws available.</p>}
+      {open.length === 0 && <p className="py-6 text-center text-gray-400">No draws available.</p>}
     </BottomSheet>
   );
 };

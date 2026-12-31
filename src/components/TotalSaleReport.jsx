@@ -4,7 +4,7 @@ import jsPDF from 'jspdf';
 import { useSelector } from 'react-redux';
 import toast from 'react-hot-toast';
 import 'jspdf-autotable';
-import { isDrawVisibleForHistory, formatDrawOptionLabel } from '../utils/drawVisibility';
+import { isDrawOpen, formatDrawOptionLabel } from '../utils/drawVisibility';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
 import ChipGroup from './mobile/ChipGroup';
 
@@ -14,7 +14,7 @@ const TotalSaleReport = ({ phone = null }) => {
   const currentUserId = userData?.user?._id;
   const { draws: ownDraws } = useDrawsAutoSync({
     tokenCandidates: [userData?.token, localStorage.getItem('token'), localStorage.getItem('adminToken')],
-    filterFn: isDrawVisibleForHistory,
+    filterFn: isDrawOpen,
     pollMs: 30000,
     enabled: !phone,
   });
@@ -287,10 +287,13 @@ const TotalSaleReport = ({ phone = null }) => {
     return false;
   };
 
+  // Printing waits for the draw to close; a reopened draw has closed before.
+  const canPrint = () => isSelectedDrawClosed() || !!selectedDraw?.isReopened;
+
   if (phone) {
     const run = (print) => {
       if (!selectedDraw) { toast.error('Select a draw first.'); phone.pickDraw(); return; }
-      if (print && !isSelectedDrawClosed()) { toast.error('Draw is not close yet'); return; }
+      if (print && !canPrint()) { toast.error('Draw is not close yet'); return; }
       generateCombinedVoucherPDF(ledger, print);
     };
     return (
@@ -351,7 +354,7 @@ const TotalSaleReport = ({ phone = null }) => {
         }}>Download PDF</button>
 
         <button className="bg-green-600 px-4 py-2 rounded" onClick={async () => {
-          if (!isSelectedDrawClosed()) { toast.error('Draw is not close yet'); return; }
+          if (!canPrint()) { toast.error('Draw is not close yet'); return; }
           await generateCombinedVoucherPDF(ledger, true);
         }}>Print</button>
       </div>

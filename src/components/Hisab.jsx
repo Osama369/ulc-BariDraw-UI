@@ -3,7 +3,7 @@ import axios from 'axios';
 import { useSelector } from 'react-redux';
 import toast from 'react-hot-toast';
 import { FiMail, FiSave, FiDownload, FiFileText, FiRefreshCw } from 'react-icons/fi';
-import { isDrawVisibleForHistory, formatDrawOptionLabel } from '../utils/drawVisibility';
+import { isDrawOpen, formatDrawOptionLabel } from '../utils/drawVisibility';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
 
 // Purchase Department: split the dealer's combined sale for one draw into
@@ -119,7 +119,7 @@ const Hisab = () => {
 
     const { draws } = useDrawsAutoSync({
         tokenCandidates: [token, localStorage.getItem('token'), localStorage.getItem('adminToken')],
-        filterFn: isDrawVisibleForHistory,
+        filterFn: isDrawOpen,
         pollMs: 30000,
     });
 

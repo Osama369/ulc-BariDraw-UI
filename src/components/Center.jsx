@@ -14,7 +14,7 @@ import toast from 'react-hot-toast';
 import Spinner from './Spinner'
 import DistributorSaleView from './DistributorSaleView';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
-import { isDrawVisibleForSell, isDrawVisibleForHistory, formatDrawOptionLabel, getDrawClosesAt } from '../utils/drawVisibility';
+import { isDrawOpen, firstOpenDraw, formatDrawOptionLabel, getDrawClosesAt } from '../utils/drawVisibility';
 import { parseSmsText } from '../utils/smsParse';
 import MobileEntry from './mobile/MobileEntry';
 import EditEntryDialog from './EditEntryDialog';
@@ -653,6 +653,19 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
     }));
   };
 
+  // Start with the earliest open draw. Only once: when that draw closes, the user picks
+  // the next one, so entries never go into another draw unnoticed.
+  const autoPickedRef = useRef(false);
+  useEffect(() => {
+    if (phone || autoPickedRef.current) return;
+    const first = firstOpenDraw(draws);
+    if (!first) return;
+    autoPickedRef.current = true;
+    if (selectedDraw) return;
+    setSelectedDraw(first);
+    setDrawDate(new Date(first.draw_date).toISOString().split('T')[0]);
+  }, [phone, draws, selectedDraw]);
+
   // Keep selected draw object fresh with latest polled draw state.
   useEffect(() => {
     if (!selectedDraw?._id) return;
@@ -705,12 +718,6 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
     fetchParties();
     fetchClients();
   }, []);
-
-  const isDrawActive = (d) => {
-    return isDrawVisibleForSell(d);
-  };
-
-  const historyVisibleDraws = useMemo(() => draws.filter(isDrawVisibleForHistory), [draws]);
 
   const isSelectedDrawClosed = () => {
     if (!selectedDraw) return false;
@@ -4623,7 +4630,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
           }}
         >
           <option value="">-- Select Live Draw --</option>
-          {draws.filter(isDrawActive).map((d) => (
+          {draws.filter(isDrawOpen).map((d) => (
             <option key={d._id} value={d._id}>
               {formatDrawOptionLabel(d)}
             </option>
@@ -4879,7 +4886,7 @@ const Center = ({ onToggleSidebar, sidebarVisible, initialImportOpen = false, ph
                   onChange={(e) => setImportDrawId(e.target.value)}
                 >
                   <option value="">-- Select Draw --</option>
-                  {historyVisibleDraws
+                  {draws.filter(isDrawOpen)
                     .map(d => (
                       <option key={d._id} value={d._id}>
                         {formatDrawOptionLabel(d)}

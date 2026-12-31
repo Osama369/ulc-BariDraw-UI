@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { useSelector } from 'react-redux';
 import toast from 'react-hot-toast';
-import { isDrawVisibleForHistory, formatDrawOptionLabel } from '../utils/drawVisibility';
+import { isDrawOpen, formatDrawOptionLabel } from '../utils/drawVisibility';
 import { useDrawsAutoSync } from '../hooks/useDrawsAutoSync';
 
 const SearchBundle = ({ phone = null }) => {
@@ -17,7 +17,7 @@ const SearchBundle = ({ phone = null }) => {
 
   const { draws: ownDraws } = useDrawsAutoSync({
     tokenCandidates: [token, localStorage.getItem('token'), localStorage.getItem('adminToken')],
-    filterFn: isDrawVisibleForHistory,
+    filterFn: isDrawOpen,
     pollMs: 30000,
     enabled: !phone,
   });

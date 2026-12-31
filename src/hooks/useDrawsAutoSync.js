@@ -30,6 +30,7 @@ const buildDrawSignature = (draws) => {
       d?.draw_date || '',
       d?.closesAt || '',
       d?.isReopened ? '1' : '0',
+      d?.ownReopenUntil || '',
       d?.updatedAt || '',
       d?.title || '',
       d?.category || '',
